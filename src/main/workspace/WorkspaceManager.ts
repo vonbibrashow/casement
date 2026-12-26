@@ -1,6 +1,7 @@
 import { app, ipcMain, screen, type BrowserWindow } from 'electron'
 import { Panel } from './Panel'
 import { loadApp, saveApp } from './persistence'
+import { normalizeUrl } from './urls'
 import { moveWindowToDisplay } from '../windowState'
 import { exportApp, importApp } from './sync'
 import { ShareServer } from '../share/ShareServer'
@@ -106,7 +107,7 @@ export class WorkspaceManager {
     ipcMain.handle(IPC.displayInfo, () => screen.getAllDisplays().length)
 
     ipcMain.handle(IPC.tabCreate, (_e, panelId: string, tabId: string, url: string) =>
-      this.ensurePanel(panelId).createTab(tabId, normalizeUrl(url))
+      this.ensurePanel(panelId).createTab(tabId, normalizeUrl(url, searchUrlFor))
     )
     ipcMain.handle(IPC.tabDestroy, (_e, panelId: string, tabId: string) => this.get(panelId)?.destroyTab(tabId))
     ipcMain.handle(IPC.tabActivate, (_e, panelId: string, tabId: string) => {
@@ -115,7 +116,7 @@ export class WorkspaceManager {
       this.shares.retarget(panelId)
     })
     ipcMain.handle(IPC.tabNavigate, (_e, panelId: string, tabId: string, url: string) =>
-      this.get(panelId)?.navigate(tabId, normalizeUrl(url))
+      this.get(panelId)?.navigate(tabId, normalizeUrl(url, searchUrlFor))
     )
     ipcMain.handle(IPC.tabBack, (_e, panelId: string, tabId: string) => this.get(panelId)?.back(tabId))
     ipcMain.handle(IPC.tabForward, (_e, panelId: string, tabId: string) => this.get(panelId)?.forward(tabId))
@@ -196,17 +197,4 @@ export class WorkspaceManager {
     ipcMain.handle(IPC.updateInstall, () => installUpdate())
     ipcMain.handle(IPC.updateGet, () => getUpdateStatus())
   }
-}
-
-/**
- * Turn whatever the user typed in a URL bar into a loadable URL: full URLs pass
- * through, bare domains get https://, everything else becomes a Google search.
- */
-export function normalizeUrl(input: string): string {
-  const value = input.trim()
-  if (!value) return 'about:blank'
-  if (/^[a-z]+:\/\//i.test(value) || value.startsWith('about:')) return value
-  const looksLikeDomain = /^[^\s]+\.[^\s]{2,}(\/.*)?$/.test(value) && !value.includes(' ')
-  if (looksLikeDomain) return `https://${value}`
-  return searchUrlFor(value)
 }

@@ -4,6 +4,7 @@ import { comboFromCode, resolveCommand, type CommandId } from '@shared/keymap'
 import { recordVisit, updateTitle } from '../history'
 import { hardenSession, isPageNavigationAllowed } from '../security/harden'
 import { getSettings } from '../settings'
+import { shouldFallBack, upgradeToHttps } from './urls'
 
 export interface TabCallbacks {
   update(u: TabUpdate): void
@@ -108,9 +109,8 @@ export class Tab {
     // If an https upgrade cannot connect, fall back to the original http URL
     // rather than stranding the user on an error page.
     wc.on('did-fail-load', (_e, code, _desc, failedUrl, isMainFrame) => {
-      const CONNECTION_ERRORS = [-100, -101, -105, -106, -107, -118, -200, -201, -202]
-      if (!isMainFrame || !this.upgradedFrom || failedUrl !== this.upgradedUrl) return
-      if (!CONNECTION_ERRORS.includes(code)) return
+      if (!isMainFrame || !this.upgradedFrom || !this.upgradedUrl) return
+      if (!shouldFallBack(code, failedUrl, this.upgradedUrl)) return
       const original = this.upgradedFrom
       this.upgradedFrom = null
       this.upgradedUrl = null
@@ -126,30 +126,13 @@ export class Tab {
     void this.view.webContents.loadURL(this.applyHttpsUpgrade(url)).catch(() => {})
   }
 
-  /**
-   * Upgrade plain http:// to https://. Loopback and private-network addresses
-   * are left alone — routers, NAS boxes and dev servers are commonly http-only,
-   * and upgrading those just breaks them.
-   */
+  /** Upgrade plain http:// to https://, if the user has that switched on. */
   private applyHttpsUpgrade(url: string): string {
     this.upgradedFrom = null
     this.upgradedUrl = null
-    if (!getSettings().httpsUpgrade || !url.startsWith('http://')) return url
-    let host = ''
-    try {
-      host = new URL(url).hostname
-    } catch {
-      return url
-    }
-    const isLocal =
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      /^127./.test(host) ||
-      /^10./.test(host) ||
-      /^192.168./.test(host) ||
-      /^172.(1[6-9]|2d|3[01])./.test(host)
-    if (isLocal) return url
-    const upgraded = 'https://' + url.slice('http://'.length)
+    if (!getSettings().httpsUpgrade) return url
+    const upgraded = upgradeToHttps(url)
+    if (!upgraded) return url
     this.upgradedFrom = url
     this.upgradedUrl = upgraded
     return upgraded
