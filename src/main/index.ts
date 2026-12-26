@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from 'electron'
+import { app, BrowserWindow, Menu, shell, webContents } from 'electron'
 import { join } from 'node:path'
 import { WorkspaceManager } from './workspace/WorkspaceManager'
 import { loadWindowState, trackWindowState } from './windowState'
@@ -6,6 +6,8 @@ import { loadRules, runCleanup } from './privacy/cleaner'
 import { migrateUserData } from './migrate'
 import { initUpdater, scheduleBackgroundCheck } from './updater'
 import { flushHistory, pruneExpired } from './history'
+import { pendingWrites } from './atomicWrite'
+import { closeEverything, quitHandler } from './quit'
 
 // No native menu: our own keymap owns Ctrl+R / Ctrl+W etc. so they act on the
 // active tab/panel instead of reloading or closing the chrome window.
@@ -64,22 +66,20 @@ app.on('window-all-closed', () => {
 
 // Selective forget-on-exit. Quitting is deferred until the clear finishes,
 // otherwise the process can die mid-write and leave data behind.
-const CLEANUP_TIMEOUT_MS = 8000
-let cleanupDone = false
-app.on('before-quit', (event) => {
-  if (cleanupDone) return
-  event.preventDefault()
-  const cleanup = loadRules()
-    .then((rules) => runCleanup(rules))
-    // Drop expired history and flush pending writes before the process ends.
-    .then(() => pruneExpired())
-    .then(() => flushHistory())
-  // A watchdog so a stalled session call can never trap the app in "quitting".
-  const watchdog = new Promise((resolve) => setTimeout(resolve, CLEANUP_TIMEOUT_MS))
-  void Promise.race([cleanup, watchdog])
-    .catch(() => undefined)
-    .finally(() => {
-      cleanupDone = true
-      app.quit()
-    })
-})
+app.on(
+  'before-quit',
+  quitHandler({
+    closeWindows: () => closeEverything(BrowserWindow.getAllWindows(), () => webContents.getAllWebContents()),
+    pendingWrites,
+    cleanup: async () => {
+      try {
+        await runCleanup(await loadRules())
+      } finally {
+        // Drop expired history and flush pending writes before the process ends.
+        await pruneExpired()
+        await flushHistory()
+      }
+    },
+    quit: () => app.quit()
+  })
+)
