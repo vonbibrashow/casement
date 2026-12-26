@@ -1,8 +1,9 @@
 import { app } from 'electron'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type { HistoryEntry } from '@shared/types'
+import { writeFileAtomic } from './atomicWrite'
 import { getSettings } from './settings'
 
 // Browsing history. Panels each keep their own Chromium back/forward stack, but
@@ -38,8 +39,9 @@ function scheduleSave(): void {
 async function persist(): Promise<void> {
   try {
     const target = filePath()
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, JSON.stringify(entries), 'utf8')
+    await writeFileAtomic(target, JSON.stringify(entries), undefined, async () => {
+      await mkdir(dirname(target), { recursive: true })
+    })
   } catch {
     /* best effort */
   }

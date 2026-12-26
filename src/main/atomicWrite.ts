@@ -31,6 +31,11 @@ export function writeFileAtomic(
   return write
 }
 
+/** Wait for every write asked for so far. A failed one is its own caller's to report. */
+export async function pendingWrites(): Promise<void> {
+  await Promise.all(queues.values())
+}
+
 async function replace(target: string, data: string, rename: typeof fsRename): Promise<void> {
   // Same folder as the target: a rename across volumes would not be atomic.
   const temp = `${target}.${process.pid}.tmp`

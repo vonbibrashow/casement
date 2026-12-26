@@ -10,6 +10,9 @@ let dir: string
 // Re-imported per test: history and visited origins live in module memory.
 let runCleanup: typeof import('./cleaner').runCleanup
 let noteVisitedOrigin: typeof import('./origins').noteVisitedOrigin
+let loadRules: typeof import('./cleaner').loadRules
+let saveRules: typeof import('./cleaner').saveRules
+let writeFileAtomic: typeof import('../atomicWrite').writeFileAtomic
 
 interface FakeCookie {
   // A leading dot marks a domain cookie, as Electron reports it.
@@ -33,6 +36,23 @@ const sessions = vi.hoisted(() => ({
   active: 0,
   peak: 0
 }))
+
+// Makes every attempt to replace a file fail, and in-place writes stop half way.
+const disk = vi.hoisted(() => ({ failing: false }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    writeFile: async (file: string, data: string, encoding?: BufferEncoding) => {
+      await real.writeFile(file, disk.failing ? data.slice(0, data.length / 2) : data, encoding)
+      if (disk.failing) throw new Error('crashed')
+    },
+    rename: async (from: string, to: string) => {
+      if (disk.failing) throw new Error('crashed')
+      await real.rename(from, to)
+    }
+  }
+})
 
 vi.mock('electron', () => ({
   app: { getPath: () => dir },
@@ -140,11 +160,28 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-clean-'))
   Object.assign(sessions, { cookies: {}, cleared: {}, clears: [], writes: [], active: 0, peak: 0 })
   for (const set of [sessions.unreadable, sessions.broken, sessions.unclearable, sessions.failingCookies]) set.clear()
+  disk.failing = false
   vi.resetModules()
-  ;({ runCleanup } = await import('./cleaner'))
+  ;({ runCleanup, loadRules, saveRules } = await import('./cleaner'))
+  ;({ writeFileAtomic } = await import('../atomicWrite'))
   ;({ noteVisitedOrigin } = await import('./origins'))
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
+
+describe('saveRules', () => {
+  it('round-trips, and the last of overlapping saves wins', async () => {
+    await Promise.all([saveRules({ ...rules, enabled: false }), saveRules(rules)])
+    expect(await loadRules()).toEqual(rules)
+  })
+
+  // Half a file reads as the defaults, which have Forget on exit switched off.
+  it('keeps the old rules when a save is cut short', async () => {
+    await saveRules(rules)
+    disk.failing = true
+    await expect(saveRules({ ...rules, clearAdult: true })).rejects.toThrow('crashed')
+    expect(await loadRules()).toEqual(rules)
+  })
+})
 
 describe('runCleanup', () => {
   it('clears closed panels, including sites that set no cookie', async () => {
@@ -258,6 +295,16 @@ describe('runCleanup', () => {
       expect.arrayContaining(['https://past.forget.test:8443', 'https://tabs.forget.test'])
     )
     expect(report.hosts).toEqual(['tabs.forget.test'])
+  })
+
+  it('strips the newest save, not the file from before it', async () => {
+    await writeState()
+    const newer = (await saved('workspace.json')).replace('"name":"W"', '"name":"Newer"')
+    const slow = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
+    void writeFileAtomic(join(dir, 'workspace.json'), newer, undefined, slow)
+    await runCleanup(rules)
+    expect(await saved('workspace.json')).toContain('Newer')
+    expect(await saved('workspace.json')).not.toContain('tabs.forget.test')
   })
 
   it('still clears storage when cookies cannot be read', async () => {

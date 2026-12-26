@@ -1,9 +1,10 @@
 import { app, session } from 'electron'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { PanelState, PrivacyPreview, PrivacyRules } from '@shared/types'
 import { DEFAULT_RULES, hostOf, partitionHosts } from './rules'
 import { shouldForget } from './rules'
+import { pendingWrites, retryWhileLocked, writeFileAtomic } from '../atomicWrite'
 import { loadApp, saveApp } from '../workspace/persistence'
 import { allHistoryUrls, pruneWhere } from '../history'
 import { listPanelPartitions, originsToForget, visitedOrigins } from './origins'
@@ -12,7 +13,7 @@ const rulesPath = (): string => join(app.getPath('userData'), 'privacy.json')
 
 export async function loadRules(): Promise<PrivacyRules> {
   try {
-    const parsed = JSON.parse(await readFile(rulesPath(), 'utf8')) as Partial<PrivacyRules>
+    const parsed = JSON.parse(await retryWhileLocked(() => readFile(rulesPath(), 'utf8'))) as Partial<PrivacyRules>
     return { ...DEFAULT_RULES, ...parsed }
   } catch {
     return { ...DEFAULT_RULES }
@@ -21,8 +22,10 @@ export async function loadRules(): Promise<PrivacyRules> {
 
 export async function saveRules(rules: PrivacyRules): Promise<void> {
   const target = rulesPath()
-  await mkdir(dirname(target), { recursive: true })
-  await writeFile(target, JSON.stringify(rules, null, 2), 'utf8')
+  // Half a file would read as the defaults, which have Forget on exit switched off.
+  await writeFileAtomic(target, JSON.stringify(rules, null, 2), undefined, async () => {
+    await mkdir(dirname(target), { recursive: true })
+  })
 }
 
 export type { CleanupReport } from '@shared/types'
@@ -120,6 +123,8 @@ export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
   const report: CleanupReport = { hosts: [], cookiesRemoved: 0, tabsRemoved: 0, historyRemoved: 0 }
   if (!rules.enabled) return report
 
+  // Reading past a save still in progress would write the older state back over it.
+  await pendingWrites()
   const state = await loadApp()
   const forgotten = new Set<string>()
 

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { writeFileAtomic } from './atomicWrite'
+import { pendingWrites, writeFileAtomic } from './atomicWrite'
 
 let dir: string
 let target: string
@@ -56,5 +56,26 @@ describe('writeFileAtomic', () => {
     await expect(failed).rejects.toThrow('EIO')
     await next
     expect(await readFile(target, 'utf8')).toBe('good')
+  })
+})
+
+describe('pendingWrites', () => {
+  // Holds a write up, so that not waiting for it would show.
+  const slow = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
+
+  it('waits for every write already asked for, to any file', async () => {
+    const other = join(dir, 'other.json')
+    void writeFileAtomic(target, 'first', undefined, slow)
+    void writeFileAtomic(target, 'second')
+    void writeFileAtomic(other, 'elsewhere', undefined, slow)
+    await pendingWrites()
+    expect(await readFile(target, 'utf8')).toBe('second')
+    expect(await readFile(other, 'utf8')).toBe('elsewhere')
+  })
+
+  it('does not reject when a write fails', async () => {
+    const failed = expect(writeFileAtomic(target, 'x', fail('EIO'))).rejects.toThrow('EIO')
+    await expect(pendingWrites()).resolves.toBeUndefined()
+    await failed
   })
 })
