@@ -289,8 +289,14 @@ export class ShareSession {
     if (!this.allowControl) return
 
     const send = (method: string, params: Record<string, unknown>): void => {
-      void wc.debugger.sendCommand(method, params).catch(() => {})
+      try {
+        void wc.debugger.sendCommand(method, params).catch(() => {})
+      } catch {
+        /* thrown before a promise existed — drop this input */
+      }
     }
+    // String() throws on values such as {"toString":1}, so never coerce.
+    const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
     // Guests send normalized 0..1 coordinates, mapped here against the real
     // viewport size reported by the last screencast frame — so client-side
@@ -321,21 +327,22 @@ export class ShareSession {
         })
         break
       case 'key': {
-        const key = String(msg.key ?? '')
+        const key = str(msg.key)
         const isChar = key.length === 1
         send('Input.dispatchKeyEvent', {
           type: msg.action === 'up' ? 'keyUp' : 'keyDown',
           key,
           code: msg.code ?? '',
           text: msg.action === 'down' && isChar ? key : undefined,
-          windowsVirtualKeyCode: VKEY[key] ?? (isChar ? key.toUpperCase().charCodeAt(0) : 0),
+          // Own entries only: "constructor" would otherwise find an inherited function.
+          windowsVirtualKeyCode: Object.hasOwn(VKEY, key) ? VKEY[key] : isChar ? key.toUpperCase().charCodeAt(0) : 0,
           modifiers
         })
         break
       }
       case 'text':
         // Mobile keyboards / IME: insert composed text directly.
-        send('Input.insertText', { text: String(msg.text ?? '') })
+        send('Input.insertText', { text: str(msg.text) })
         break
     }
   }
