@@ -71,9 +71,21 @@ async function clearSession(
     if (!shouldForget(host, rules)) continue
     cookieHosts.push(host)
     forgotten.add(host)
-    const url = `${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`
     try {
-      await ses.cookies.remove(url, c.name)
+      // Not cookies.remove: that also takes same-named cookies of parent
+      // domains. Setting this one again, already expired, touches only it.
+      await ses.cookies.set({
+        url: `${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`,
+        name: c.name,
+        value: '',
+        // Naming the domain would turn a host-only cookie into a different one.
+        ...(c.hostOnly ? {} : { domain: c.domain }),
+        path: c.path,
+        secure: c.secure,
+        httpOnly: c.httpOnly,
+        sameSite: c.sameSite,
+        expirationDate: 1
+      })
       report.cookiesRemoved++
     } catch {
       /* cookie already gone */
@@ -82,8 +94,7 @@ async function clearSession(
 
   // Site storage (localStorage, IndexedDB, service workers, cache storage),
   // scoped per-origin so nothing else is touched. 'cookies' is left out: clearing
-  // them by origin can take a parent domain's cookies, which nobody chose to
-  // forget, and the matching ones are already removed above.
+  // by origin misses domain cookies, so the one-by-one removal above does that.
   await Promise.all(
     originsToForget(seenUrls, cookieHosts, rules).map(async (origin) => {
       try {

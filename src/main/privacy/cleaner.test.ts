@@ -12,8 +12,13 @@ let runCleanup: typeof import('./cleaner').runCleanup
 let noteVisitedOrigin: typeof import('./origins').noteVisitedOrigin
 
 interface FakeCookie {
+  // A leading dot marks a domain cookie, as Electron reports it.
   domain: string
   name: string
+  path?: string
+  secure?: boolean
+  httpOnly?: boolean
+  sameSite?: string
 }
 // What each panel session holds, and what was asked of it.
 const sessions = vi.hoisted(() => ({
@@ -23,7 +28,7 @@ const sessions = vi.hoisted(() => ({
   failingOrigins: new Set<string>(),
   cleared: {} as Record<string, string[]>,
   storages: new Set<string>(),
-  removed: [] as string[],
+  writes: [] as Record<string, unknown>[],
   active: 0,
   peak: 0
 }))
@@ -40,9 +45,26 @@ vi.mock('electron', () => ({
             await new Promise((r) => setTimeout(r, 5))
             sessions.active--
             if (sessions.unreadable.has(partition)) throw new Error('unreadable')
-            return sessions.cookies[partition] ?? []
+            return (sessions.cookies[partition] ?? []).map((c) => ({ ...c, hostOnly: !c.domain.startsWith('.') }))
           },
-          remove: async (url: string, name: string) => void sessions.removed.push(`${url} ${name}`)
+          // As Chromium does it: every cookie of that name the url would be sent.
+          remove: async (url: string, name: string) => {
+            const { hostname, pathname, protocol } = new URL(url)
+            const sent = (c: FakeCookie): boolean =>
+              (c.domain.startsWith('.') ? `.${hostname}`.endsWith(c.domain) : hostname === c.domain) &&
+              pathname.startsWith(c.path ?? '/') &&
+              (!c.secure || protocol === 'https:')
+            sessions.cookies[partition] = sessions.cookies[partition].filter((c) => c.name !== name || !sent(c))
+          },
+          // Setting a cookie already expired deletes only the exact match.
+          set: async (details: { url: string; name: string; domain?: string; path?: string; expirationDate?: number }) => {
+            sessions.writes.push(details)
+            if (!details.expirationDate || details.expirationDate * 1000 > Date.now()) throw new Error('not expired')
+            const domain = details.domain ? `.${details.domain.replace(/^\./, '')}` : new URL(details.url).hostname
+            sessions.cookies[partition] = sessions.cookies[partition].filter(
+              (c) => c.name !== details.name || c.domain !== domain || (c.path ?? '/') !== (details.path ?? '/')
+            )
+          }
         },
         clearStorageData: async ({ origin, storages }: { origin: string; storages: string[] }) => {
           for (const s of storages) sessions.storages.add(s)
@@ -98,7 +120,7 @@ const saved = async (file: string): Promise<string> => readFile(join(dir, file),
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-clean-'))
-  Object.assign(sessions, { cookies: {}, cleared: {}, removed: [], active: 0, peak: 0 })
+  Object.assign(sessions, { cookies: {}, cleared: {}, writes: [], active: 0, peak: 0 })
   for (const set of [sessions.unreadable, sessions.broken, sessions.failingOrigins, sessions.storages]) set.clear()
   vi.resetModules()
   ;({ runCleanup } = await import('./cleaner'))
@@ -116,15 +138,28 @@ describe('runCleanup', () => {
     )
   })
 
-  // An origin-wide cookie clear also takes the parent domain's cookies.
-  it('leaves cookies to the one-by-one removal', async () => {
+  it('removes exactly the matching cookies, not others of the same name', async () => {
     await addPartition('panel-a')
+    const parent = { domain: '.example.com', name: 'sid', path: '/' }
     sessions.cookies['persist:panel-a'] = [
-      { domain: '.example.com', name: 'parent' },
-      { domain: 'ads.example.com', name: 'ad' }
+      parent,
+      { domain: 'ads.example.com', name: 'sid', path: '/' },
+      { domain: '.ads.example.com', name: 'sid', path: '/a', secure: true, httpOnly: true, sameSite: 'lax' }
     ]
-    await runCleanup({ ...rules, forgetDomains: ['ads.example.com'] })
-    expect(sessions.removed).toEqual(['http://ads.example.com/ ad'])
+    const report = await runCleanup({ ...rules, forgetDomains: ['ads.example.com'] })
+    expect(sessions.cookies['persist:panel-a']).toEqual([parent])
+    expect(report.cookiesRemoved).toBe(2)
+    expect(sessions.writes).toContainEqual({
+      url: 'https://ads.example.com/a',
+      name: 'sid',
+      value: '',
+      domain: '.ads.example.com',
+      path: '/a',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax',
+      expirationDate: 1
+    })
     expect(sessions.storages).toContain('localstorage')
     expect(sessions.storages).not.toContain('cookies')
     expect(sessions.storages).not.toContain('websql')
@@ -141,7 +176,7 @@ describe('runCleanup', () => {
     ]
     const report = await runCleanup(rules)
     expect(report.hosts).toEqual(['cookie.forget.test', 'past.forget.test', 'seen.forget.test', 'tabs.forget.test'])
-    expect(sessions.removed).toEqual(['http://cookie.forget.test/ a'])
+    expect(sessions.cookies['persist:panel-a']).toEqual([{ domain: 'keep.forget.test', name: 'b' }])
     expect(report).toMatchObject({ cookiesRemoved: 1, tabsRemoved: 1, historyRemoved: 1 })
     expect(await saved('workspace.json')).not.toContain('tabs.forget.test')
     expect(await saved('history.json')).not.toContain('past.forget.test')

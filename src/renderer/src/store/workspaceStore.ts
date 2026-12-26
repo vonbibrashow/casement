@@ -3,8 +3,10 @@ import {
   DEFAULT_URL,
   type AppSettings,
   type AppState,
+  type CleanupReport,
   type LayoutNode,
   type PanelState,
+  type PrivacyRules,
   type ShareInfo,
   type TabState,
   type TabUpdate,
@@ -169,6 +171,9 @@ interface WorkspaceStore {
 
   /** Close tabs on these sites, so a cleanup is not undone by the next save. */
   forgetHosts(hosts: string[]): void
+
+  /** "Clear now": wipe the matching sites and, with history, close their tabs. */
+  clearSitesNow(rules: PrivacyRules): Promise<CleanupReport>
 }
 
 function freshTab(url?: string): TabState {
@@ -672,6 +677,22 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
       const { layout, panels, focusedPanelId } = get()
       // commit drops the native views and schedules the save.
       commit(layout, forgetTabs(panels, hosts, freshTab), focusedPanelId)
+    },
+
+    async clearSitesNow(rules) {
+      const first = await window.workspace.clearNow(rules)
+      if (!rules.clearHistory || first.hosts.length === 0) return first
+      // Open tabs would otherwise be saved straight back.
+      get().forgetHosts(first.hosts)
+      // Their pages were still running during the first pass, and may have
+      // written data again since.
+      const second = await window.workspace.clearNow(rules)
+      return {
+        hosts: [...new Set([...first.hosts, ...second.hosts])].sort(),
+        cookiesRemoved: first.cookiesRemoved + second.cookiesRemoved,
+        tabsRemoved: first.tabsRemoved + second.tabsRemoved,
+        historyRemoved: first.historyRemoved + second.historyRemoved
+      }
     },
 
     applyTabUpdate(update) {
