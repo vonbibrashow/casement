@@ -114,7 +114,20 @@ describe('runCleanup', () => {
     expect(sessions.cleared['persist:panel-closed']).toEqual(
       expect.arrayContaining(['https://forget.test', 'http://www.forget.test', 'https://seen.forget.test'])
     )
-    expect([...sessions.storages]).not.toContain('websql')
+  })
+
+  // An origin-wide cookie clear also takes the parent domain's cookies.
+  it('leaves cookies to the one-by-one removal', async () => {
+    await addPartition('panel-a')
+    sessions.cookies['persist:panel-a'] = [
+      { domain: '.example.com', name: 'parent' },
+      { domain: 'ads.example.com', name: 'ad' }
+    ]
+    await runCleanup({ ...rules, forgetDomains: ['ads.example.com'] })
+    expect(sessions.removed).toEqual(['http://ads.example.com/ ad'])
+    expect(sessions.storages).toContain('localstorage')
+    expect(sessions.storages).not.toContain('cookies')
+    expect(sessions.storages).not.toContain('websql')
   })
 
   it('reports every matching host it saw, and no unseen rule domain', async () => {

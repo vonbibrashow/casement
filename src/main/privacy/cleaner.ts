@@ -81,13 +81,15 @@ async function clearSession(
   }
 
   // Site storage (localStorage, IndexedDB, service workers, cache storage),
-  // scoped per-origin so nothing else is touched.
+  // scoped per-origin so nothing else is touched. 'cookies' is left out: clearing
+  // them by origin can take a parent domain's cookies, which nobody chose to
+  // forget, and the matching ones are already removed above.
   await Promise.all(
     originsToForget(seenUrls, cookieHosts, rules).map(async (origin) => {
       try {
         await ses.clearStorageData({
           origin,
-          storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage']
+          storages: ['filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage']
         })
       } catch {
         /* nothing stored for this origin */
