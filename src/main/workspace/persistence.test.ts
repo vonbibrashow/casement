@@ -12,7 +12,13 @@ let loadApp: typeof import('./persistence').loadApp
 let saveApp: typeof import('./persistence').saveApp
 
 // Failures to inject, standing in for Windows file locks and a full disk.
-const faults = vi.hoisted(() => ({ reads: [] as string[], readCount: 0, copy: null as string | null }))
+const faults = vi.hoisted(() => ({
+  reads: [] as string[],
+  readCount: 0,
+  copy: null as string | null,
+  // Applied to the next mkdir only.
+  mkdir: null as (() => Promise<void>) | null
+}))
 const fsError = (code: string): Error => Object.assign(new Error(code), { code })
 
 vi.mock('electron', () => ({ app: { getPath: () => dir } }))
@@ -27,6 +33,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (code) throw fsError(code)
       return real.readFile(...args)
     },
+    mkdir: async (...args: Parameters<typeof real.mkdir>) => {
+      const fault = faults.mkdir
+      faults.mkdir = null
+      await fault?.()
+      return real.mkdir(...args)
+    },
     copyFile: async (...args: Parameters<typeof real.copyFile>) => {
       if (faults.copy) throw fsError(faults.copy)
       return real.copyFile(...args)
@@ -37,7 +49,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-persist-'))
   workspaceFile = join(dir, 'workspace.json')
-  Object.assign(faults, { reads: [], readCount: 0, copy: null })
+  Object.assign(faults, { reads: [], readCount: 0, copy: null, mkdir: null })
   vi.resetModules()
   ;({ loadApp, saveApp } = await import('./persistence'))
 })
@@ -148,6 +160,34 @@ describe('saveApp', () => {
     await rm(dir, { recursive: true })
     await saveApp(state)
     expect(await loadApp()).toEqual(state)
+  })
+
+  const named = (name: string): AppState => ({ ...state, workspaces: [{ ...state.workspaces[0], name }] })
+  // Holds up one save before it can write, so that later calls could overtake it.
+  const slow = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
+
+  it('leaves the latest of many overlapping saves on disk', async () => {
+    faults.mkdir = slow
+    await Promise.all(Array.from({ length: 10 }, (_, i) => saveApp(named(String(i)))))
+    expect(await loadApp()).toEqual(named('9'))
+  })
+
+  it('saves the state as it was when called', async () => {
+    faults.mkdir = slow
+    const changing = named('at call time')
+    const saving = saveApp(changing)
+    changing.workspaces[0].name = 'changed later'
+    await saving
+    expect(await loadApp()).toEqual(named('at call time'))
+  })
+
+  it('still runs saves queued behind a failed one', async () => {
+    faults.mkdir = () => Promise.reject(fsError('EIO'))
+    const failed = saveApp(named('bad'))
+    const next = saveApp(named('good'))
+    await expect(failed).rejects.toThrow('EIO')
+    await next
+    expect(await loadApp()).toEqual(named('good'))
   })
 
   it('rejects when the file cannot be replaced', async () => {

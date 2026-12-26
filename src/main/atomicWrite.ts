@@ -11,9 +11,21 @@ const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
 const queues = new Map<string, Promise<void>>()
 
-/** Replace `target` with `data`; writes to the same target run one at a time. */
-export function writeFileAtomic(target: string, data: string, rename = fsRename): Promise<void> {
-  const write = (queues.get(target) ?? Promise.resolve()).then(() => replace(target, data, rename))
+/**
+ * Replace `target` with `data`; writes to the same target run one at a time, in
+ * call order. Async work a write depends on goes in `prepare`: awaiting it before
+ * calling this would let a later write overtake.
+ */
+export function writeFileAtomic(
+  target: string,
+  data: string,
+  rename = fsRename,
+  prepare?: () => Promise<void>
+): Promise<void> {
+  const write = (queues.get(target) ?? Promise.resolve()).then(async () => {
+    await prepare?.()
+    await replace(target, data, rename)
+  })
   // What the next write waits on must not reject, or one failure would fail every later write.
   queues.set(target, write.catch(() => {}))
   return write

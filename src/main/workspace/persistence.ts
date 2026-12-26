@@ -75,9 +75,11 @@ export function parseAppJson(raw: string): AppState | null {
 
 export async function saveApp(state: AppState): Promise<void> {
   const target = filePath()
-  await mkdir(dirname(target), { recursive: true })
-  if (needsBackup) await backUp()
-  await writeFileAtomic(target, JSON.stringify(state, null, 2))
+  // Nothing may be awaited before this call: it takes our place in the queue.
+  await writeFileAtomic(target, JSON.stringify(state, null, 2), undefined, async () => {
+    await mkdir(dirname(target), { recursive: true })
+    if (needsBackup) await backUp()
+  })
 }
 
 // ---- migrations ------------------------------------------------------------
