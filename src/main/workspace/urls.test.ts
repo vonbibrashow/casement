@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLocalHost, normalizeUrl, shouldFallBack, upgradeToHttps } from './urls'
+import { httpFallbackFor, isLocalHost, normalizeUrl, shouldFallBack, upgradeToHttps } from './urls'
 
 const search = (q: string): string => `SEARCH:${q}`
 
@@ -19,6 +19,21 @@ describe('normalizeUrl', () => {
     ['localhost not working', 'SEARCH:localhost not working'],
     ['sourdough', 'SEARCH:sourdough']
   ])('normalizes %s', (input, out) => expect(normalizeUrl(input, search)).toBe(out))
+})
+
+describe('httpFallbackFor', () => {
+  it.each([
+    ['site.com', 'http://site.com'],
+    [' site.com:8080/a?b=1 ', 'http://site.com:8080/a?b=1'],
+    ['https://site.com', null],
+    ['HTTPS://site.com', null],
+    ['http://site.com', null],
+    ['localhost:3000', null],
+    ['about:blank', null],
+    ['', null],
+    ['two words.com', null],
+    ['sourdough', null]
+  ])('%s gives %s', (input, out) => expect(httpFallbackFor(input, normalizeUrl(input, search))).toBe(out))
 })
 
 describe('isLocalHost', () => {
@@ -56,5 +71,13 @@ describe('shouldFallBack', () => {
     expect(shouldFallBack(-107, 'https://a.test:8080/', 'https://a.test:8080/')).toBe(true)
     expect(shouldFallBack(-3, 'https://a.test/', 'https://a.test/')).toBe(false) // aborted
     expect(shouldFallBack(-102, 'https://b.test/', 'https://a.test/')).toBe(false)
+  })
+
+  it('accepts a certificate error only when http was asked for', () => {
+    for (const code of [-200, -201, -202]) {
+      expect(shouldFallBack(code, 'https://a.test/', 'https://a.test/')).toBe(true)
+      expect(shouldFallBack(code, 'https://a.test/', 'https://a.test/', false)).toBe(false)
+    }
+    expect(shouldFallBack(-107, 'https://a.test/', 'https://a.test/', false)).toBe(true)
   })
 })

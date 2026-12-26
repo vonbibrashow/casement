@@ -1,7 +1,7 @@
 import { app, ipcMain, screen, type BrowserWindow } from 'electron'
 import { Panel } from './Panel'
 import { loadApp, saveApp } from './persistence'
-import { normalizeUrl } from './urls'
+import { httpFallbackFor, normalizeUrl } from './urls'
 import { moveWindowToDisplay } from '../windowState'
 import { exportApp, importApp } from './sync'
 import { ShareServer } from '../share/ShareServer'
@@ -106,18 +106,20 @@ export class WorkspaceManager {
     ipcMain.handle(IPC.displayMove, (_e, direction: 'next' | 'prev') => moveWindowToDisplay(this.window, direction))
     ipcMain.handle(IPC.displayInfo, () => screen.getAllDisplays().length)
 
-    ipcMain.handle(IPC.tabCreate, (_e, panelId: string, tabId: string, url: string) =>
-      this.ensurePanel(panelId).createTab(tabId, normalizeUrl(url, searchUrlFor))
-    )
+    ipcMain.handle(IPC.tabCreate, (_e, panelId: string, tabId: string, input: string) => {
+      const url = normalizeUrl(input, searchUrlFor)
+      this.ensurePanel(panelId).createTab(tabId, url, httpFallbackFor(input, url))
+    })
     ipcMain.handle(IPC.tabDestroy, (_e, panelId: string, tabId: string) => this.get(panelId)?.destroyTab(tabId))
     ipcMain.handle(IPC.tabActivate, (_e, panelId: string, tabId: string) => {
       this.get(panelId)?.activateTab(tabId)
       // A live share follows the panel's active tab.
       this.shares.retarget(panelId)
     })
-    ipcMain.handle(IPC.tabNavigate, (_e, panelId: string, tabId: string, url: string) =>
-      this.get(panelId)?.navigate(tabId, normalizeUrl(url, searchUrlFor))
-    )
+    ipcMain.handle(IPC.tabNavigate, (_e, panelId: string, tabId: string, input: string) => {
+      const url = normalizeUrl(input, searchUrlFor)
+      this.get(panelId)?.navigate(tabId, url, httpFallbackFor(input, url))
+    })
     ipcMain.handle(IPC.tabBack, (_e, panelId: string, tabId: string) => this.get(panelId)?.back(tabId))
     ipcMain.handle(IPC.tabForward, (_e, panelId: string, tabId: string) => this.get(panelId)?.forward(tabId))
     ipcMain.handle(IPC.tabReload, (_e, panelId: string, tabId: string) => this.get(panelId)?.reload(tabId))

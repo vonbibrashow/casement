@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const fake = vi.hoisted(() => ({
   contents: null as unknown as import('node:events').EventEmitter,
   loaded: [] as string[],
-  noted: [] as string[]
+  noted: [] as string[],
+  httpsUpgrade: true
 }))
 
 vi.mock('electron', async () => {
@@ -26,20 +27,22 @@ vi.mock('electron', async () => {
 })
 vi.mock('../history', () => ({ recordVisit: async () => {}, updateTitle: async () => {} }))
 vi.mock('../security/harden', () => ({ hardenSession: () => {}, isPageNavigationAllowed: () => true }))
-vi.mock('../settings', () => ({ getSettings: () => ({ httpsUpgrade: true }) }))
+vi.mock('../settings', () => ({ getSettings: () => ({ httpsUpgrade: fake.httpsUpgrade }) }))
 vi.mock('../privacy/origins', () => ({ noteVisitedOrigin: (url: string) => void fake.noted.push(url) }))
 
 import { Tab } from './Tab'
 
 const REFUSED = -102
-const fail = (): void => {
-  fake.contents.emit('did-fail-load', {}, REFUSED, '', 'https://example.com/', true)
+const BAD_CERTIFICATE = -202
+const fail = (code = REFUSED): void => {
+  fake.contents.emit('did-fail-load', {}, code, '', 'https://example.com/', true)
 }
 
 let tab: Tab
 beforeEach(() => {
   fake.loaded = []
   fake.noted = []
+  fake.httpsUpgrade = true
   tab = new Tab('panel-a', 't', { update: () => {}, shortcut: () => {}, focus: () => {} })
   tab.load('http://example.com/')
 })
@@ -55,6 +58,58 @@ describe('https upgrade fallback', () => {
     fail()
     expect(fake.loaded).toEqual(['https://example.com/'])
   })
+})
+
+describe('an address typed without a scheme', () => {
+  beforeEach(() => {
+    fake.loaded = []
+  })
+  const typed = (): void => tab.load('https://example.com', 'http://example.com')
+
+  it('falls back to http when https is refused', () => {
+    typed()
+    fail()
+    expect(fake.loaded).toEqual(['https://example.com', 'http://example.com'])
+  })
+
+  it('does not fall back on a certificate error', () => {
+    typed()
+    fail(BAD_CERTIFICATE)
+    expect(fake.loaded).toEqual(['https://example.com'])
+  })
+
+  it('does not fall back with Prefer HTTPS off', () => {
+    fake.httpsUpgrade = false
+    typed()
+    fail()
+    expect(fake.loaded).toEqual(['https://example.com'])
+  })
+
+  it('does not fall back once the page has loaded', () => {
+    typed()
+    fake.contents.emit('did-navigate', {}, 'https://example.com/')
+    fail()
+    expect(fake.loaded).toEqual(['https://example.com'])
+  })
+
+  it('leaves no fallback behind for a later explicit https address', () => {
+    typed()
+    tab.load('https://example.com')
+    fail()
+    expect(fake.loaded).toEqual(['https://example.com', 'https://example.com'])
+  })
+})
+
+it('still falls back on a certificate error when http was typed', () => {
+  fail(BAD_CERTIFICATE)
+  expect(fake.loaded).toEqual(['https://example.com/', 'http://example.com/'])
+})
+
+it('never downgrades an address typed as https', () => {
+  fake.loaded = []
+  tab.load('https://example.com')
+  fail()
+  expect(fake.loaded).toEqual(['https://example.com'])
 })
 
 describe('visited origins', () => {

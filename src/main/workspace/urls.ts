@@ -41,6 +41,15 @@ export function normalizeUrl(input: string, searchUrl: (q: string) => string): s
   return searchUrl(value)
 }
 
+/**
+ * The http address to try if `url`, which normalizeUrl made of `input`, cannot be
+ * reached: null unless the https was our own addition.
+ */
+export function httpFallbackFor(input: string, url: string): string | null {
+  const typed = input.trim()
+  return url === `https://${typed}` ? `http://${typed}` : null
+}
+
 /** The https form of a public http:// URL, or null to leave it alone. */
 export function upgradeToHttps(url: string): string | null {
   let parsed: URL
@@ -55,8 +64,14 @@ export function upgradeToHttps(url: string): string | null {
 }
 
 /** Whether a failed load of an upgraded URL should retry over plain http. */
-export function shouldFallBack(code: number, failedUrl: string, upgradedUrl: string): boolean {
+export function shouldFallBack(
+  code: number,
+  failedUrl: string,
+  upgradedUrl: string,
+  onCertificateError = true
+): boolean {
   if (!CONNECTION_ERRORS.includes(code)) return false
+  if (!onCertificateError && code <= -200 && code > -300) return false
   try {
     // Chromium reports the normalised form, which may differ by a slash.
     return new URL(failedUrl).href === new URL(upgradedUrl).href

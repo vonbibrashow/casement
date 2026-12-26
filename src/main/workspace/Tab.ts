@@ -65,8 +65,7 @@ export class Tab {
     wc.on('did-navigate', (_e, url) => {
       // The upgraded page loaded (error pages do not fire this), so a later
       // failure there must not quietly drop to plain http.
-      this.upgradedFrom = null
-      this.upgradedUrl = null
+      this.fallback = null
       noteVisitedOrigin(url)
       pushNav()
       void recordVisit(wc.getURL(), wc.getTitle())
@@ -117,32 +116,35 @@ export class Tab {
     // If an https upgrade cannot connect, fall back to the original http URL
     // rather than stranding the user on an error page.
     wc.on('did-fail-load', (_e, code, _desc, failedUrl, isMainFrame) => {
-      if (!isMainFrame || !this.upgradedFrom || !this.upgradedUrl) return
-      if (!shouldFallBack(code, failedUrl, this.upgradedUrl)) return
-      const original = this.upgradedFrom
-      this.upgradedFrom = null
-      this.upgradedUrl = null
-      void wc.loadURL(original).catch(() => {})
+      if (!isMainFrame || !this.fallback) return
+      const { httpUrl, httpsUrl, onCertificateError } = this.fallback
+      if (!shouldFallBack(code, failedUrl, httpsUrl, onCertificateError)) return
+      this.fallback = null
+      void wc.loadURL(httpUrl).catch(() => {})
     })
   }
 
-  /** Remembers an https upgrade so a connection failure can fall back. */
-  private upgradedFrom: string | null = null
-  private upgradedUrl: string | null = null
+  /** Remembers an https address we chose, so a connection failure can fall back. */
+  private fallback: { httpUrl: string; httpsUrl: string; onCertificateError: boolean } | null = null
 
-  load(url: string): void {
-    void this.view.webContents.loadURL(this.applyHttpsUpgrade(url)).catch(() => {})
+  /** `httpFallback` is the http form of an address typed without a scheme. */
+  load(url: string, httpFallback: string | null = null): void {
+    void this.view.webContents.loadURL(this.applyHttpsUpgrade(url, httpFallback)).catch(() => {})
   }
 
   /** Upgrade plain http:// to https://, if the user has that switched on. */
-  private applyHttpsUpgrade(url: string): string {
-    this.upgradedFrom = null
-    this.upgradedUrl = null
+  private applyHttpsUpgrade(url: string, httpFallback: string | null): string {
+    this.fallback = null
     if (!getSettings().httpsUpgrade) return url
+    if (httpFallback) {
+      // The user never asked for http here, so a bad certificate must be shown
+      // rather than quietly answered with an unprotected page.
+      this.fallback = { httpUrl: httpFallback, httpsUrl: url, onCertificateError: false }
+      return url
+    }
     const upgraded = upgradeToHttps(url)
     if (!upgraded) return url
-    this.upgradedFrom = url
-    this.upgradedUrl = upgraded
+    this.fallback = { httpUrl: url, httpsUrl: upgraded, onCertificateError: true }
     return upgraded
   }
 

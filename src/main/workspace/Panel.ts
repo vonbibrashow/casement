@@ -29,7 +29,7 @@ export class Panel {
     return this.tabs.has(tabId)
   }
 
-  createTab(tabId: string, url: string): void {
+  createTab(tabId: string, url: string, httpFallback: string | null = null): void {
     if (this.tabs.has(tabId)) return
     const tab = new Tab(this.id, tabId, {
       update: (u) => this.cb.update(u),
@@ -39,7 +39,7 @@ export class Panel {
     this.window.contentView.addChildView(tab.view)
     tab.setBounds(this.bounds)
     this.tabs.set(tabId, tab)
-    tab.load(url)
+    tab.load(url, httpFallback)
     if (!this.activeTabId) this.activateTab(tabId)
   }
 
@@ -89,8 +89,8 @@ export class Panel {
     this.active()?.setVisible(visible)
   }
 
-  navigate(tabId: string, url: string): void {
-    this.tabs.get(tabId)?.load(url)
+  navigate(tabId: string, url: string, httpFallback: string | null = null): void {
+    this.tabs.get(tabId)?.load(url, httpFallback)
   }
 
   back(tabId: string): void {
