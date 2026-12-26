@@ -29,6 +29,7 @@ const sessions = vi.hoisted(() => ({
   cleared: {} as Record<string, string[]>,
   storages: new Set<string>(),
   writes: [] as Record<string, unknown>[],
+  failingCookies: new Set<string>(),
   active: 0,
   peak: 0
 }))
@@ -57,8 +58,24 @@ vi.mock('electron', () => ({
             sessions.cookies[partition] = sessions.cookies[partition].filter((c) => c.name !== name || !sent(c))
           },
           // Setting a cookie already expired deletes only the exact match.
-          set: async (details: { url: string; name: string; domain?: string; path?: string; expirationDate?: number }) => {
+          set: async (details: {
+            url: string
+            name: string
+            value?: string
+            domain?: string
+            path?: string
+            expirationDate?: number
+          }) => {
             sessions.writes.push(details)
+            if (sessions.failingCookies.has(details.name)) throw new Error('refused')
+            if (!details.name && !details.value) throw new Error('EXCLUDE_NO_COOKIE_CONTENT')
+            const { protocol, hostname } = new URL(details.url)
+            const related = (c: FakeCookie): boolean => {
+              const host = `.${c.domain.replace(/^\./, '')}`
+              return `.${hostname}`.endsWith(host) || host.endsWith(`.${hostname}`)
+            }
+            if (protocol === 'http:' && sessions.cookies[partition].some((c) => c.secure && c.name === details.name && related(c)))
+              throw new Error('EXCLUDE_OVERWRITE_SECURE')
             if (!details.expirationDate || details.expirationDate * 1000 > Date.now()) throw new Error('not expired')
             const domain = details.domain ? `.${details.domain.replace(/^\./, '')}` : new URL(details.url).hostname
             sessions.cookies[partition] = sessions.cookies[partition].filter(
@@ -121,7 +138,7 @@ const saved = async (file: string): Promise<string> => readFile(join(dir, file),
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-clean-'))
   Object.assign(sessions, { cookies: {}, cleared: {}, writes: [], active: 0, peak: 0 })
-  for (const set of [sessions.unreadable, sessions.broken, sessions.failingOrigins, sessions.storages]) set.clear()
+  for (const set of [sessions.unreadable, sessions.broken, sessions.failingOrigins, sessions.failingCookies, sessions.storages]) set.clear()
   vi.resetModules()
   ;({ runCleanup } = await import('./cleaner'))
   ;({ noteVisitedOrigin } = await import('./origins'))
@@ -152,7 +169,7 @@ describe('runCleanup', () => {
     expect(sessions.writes).toContainEqual({
       url: 'https://ads.example.com/a',
       name: 'sid',
-      value: '',
+      value: 'x',
       domain: '.ads.example.com',
       path: '/a',
       secure: true,
@@ -163,6 +180,35 @@ describe('runCleanup', () => {
     expect(sessions.storages).toContain('localstorage')
     expect(sessions.storages).not.toContain('cookies')
     expect(sessions.storages).not.toContain('websql')
+  })
+
+  // Chromium refuses to let an http address overwrite a Secure cookie's name.
+  it('removes a non-Secure cookie that shares its name with a Secure parent', async () => {
+    await addPartition('panel-a')
+    const parent = { domain: '.example.com', name: 'sid', secure: true }
+    sessions.cookies['persist:panel-a'] = [parent, { domain: 'ads.example.com', name: 'sid' }]
+    await runCleanup({ ...rules, forgetDomains: ['ads.example.com'] })
+    expect(sessions.cookies['persist:panel-a']).toEqual([parent])
+  })
+
+  it('removes a cookie with no name', async () => {
+    await addPartition('panel-a')
+    sessions.cookies['persist:panel-a'] = [{ domain: 'forget.test', name: '' }]
+    await runCleanup(rules)
+    expect(sessions.cookies['persist:panel-a']).toEqual([])
+  })
+
+  it('logs a cookie it cannot remove, without its name, and removes the rest', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await addPartition('panel-a')
+    const stuck = { domain: '.forget.test', name: 'secret-name' }
+    sessions.cookies['persist:panel-a'] = [stuck, { domain: 'forget.test', name: 'next' }]
+    sessions.failingCookies.add('secret-name')
+    const report = await runCleanup(rules)
+    expect(sessions.cookies['persist:panel-a']).toEqual([stuck])
+    expect(report.cookiesRemoved).toBe(1)
+    expect(logged).toHaveBeenCalledExactlyOnceWith('Could not remove a cookie for .forget.test', new Error('refused'))
+    logged.mockRestore()
   })
 
   it('reports every matching host it saw, and no unseen rule domain', async () => {

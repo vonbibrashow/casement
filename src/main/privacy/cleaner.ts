@@ -75,9 +75,12 @@ async function clearSession(
       // Not cookies.remove: that also takes same-named cookies of parent
       // domains. Setting this one again, already expired, touches only it.
       await ses.cookies.set({
-        url: `${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`,
+        // Always https: an http address may not overwrite a name that a Secure
+        // cookie on a related domain also uses.
+        url: `https://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`,
         name: c.name,
-        value: '',
+        // A nameless cookie with an empty value is refused. It expires at once anyway.
+        value: 'x',
         // Naming the domain would turn a host-only cookie into a different one.
         ...(c.hostOnly ? {} : { domain: c.domain }),
         path: c.path,
@@ -87,8 +90,9 @@ async function clearSession(
         expirationDate: 1
       })
       report.cookiesRemoved++
-    } catch {
-      /* cookie already gone */
+    } catch (err) {
+      // Expiring a cookie that has already gone does not throw, so this is real.
+      console.error(`Could not remove a cookie for ${c.domain}`, err)
     }
   }
 
