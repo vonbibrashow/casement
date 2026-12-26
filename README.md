@@ -205,9 +205,6 @@ Template. Toggle them in **Manage Plugins…** (command palette).
 | `Ctrl Shift →` | Window → next display | | `Ctrl Shift ←` | Window → prev display |
 | `Ctrl ,` | Settings | | `Ctrl H` | History |
 
-Not built yet (Phase 3): sleeping/performance modes, templates, multi-monitor,
-plugins, cloud sync.
-
 ## Architecture
 
 Real Chromium panels are native `WebContentsView`s owned by the **main** process.
@@ -249,6 +246,7 @@ Other scripts:
 npm run build      # production build into out/
 npm start          # preview the built app
 npm run typecheck  # typecheck main + renderer
+npm test           # unit tests
 ```
 
 ## Packaging

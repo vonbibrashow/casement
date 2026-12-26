@@ -22,6 +22,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
 
       # Typecheck, compile, regenerate the icon and the licence manifest.
       # electron-builder only packages what this produces.
