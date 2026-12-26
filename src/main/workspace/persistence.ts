@@ -1,16 +1,33 @@
 import { app } from 'electron'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, copyFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { writeFileAtomic } from '../atomicWrite'
 import { DEFAULT_URL, type AppState, type LayoutNode, type PanelState, type WorkspaceDoc } from '@shared/types'
 
 // The whole app (all workspaces) is persisted as a single JSON document.
 const filePath = (): string => join(app.getPath('userData'), 'workspace.json')
 
 export async function loadApp(): Promise<AppState | null> {
+  let raw: string
   try {
-    return parseAppJson(await readFile(filePath(), 'utf8'))
+    raw = await readFile(filePath(), 'utf8')
   } catch {
     return null
+  }
+  const state = parseAppJson(raw)
+  if (!state) await backUpUnreadable()
+  return state
+}
+
+// The next save replaces the file with a fresh workspace, so keep a copy of what
+// we could not read (damaged, or written by a newer version) for recovery.
+async function backUpUnreadable(): Promise<void> {
+  const backup = join(app.getPath('userData'), `workspace.unreadable-${Date.now()}.json`)
+  try {
+    await copyFile(filePath(), backup)
+  } catch (err) {
+    // Start anyway: throwing here would leave the app hung on startup.
+    console.error('Could not back up the unreadable workspace file', err)
   }
 }
 
@@ -34,7 +51,7 @@ export function parseAppJson(raw: string): AppState | null {
 export async function saveApp(state: AppState): Promise<void> {
   const target = filePath()
   await mkdir(dirname(target), { recursive: true })
-  await writeFile(target, JSON.stringify(state, null, 2), 'utf8')
+  await writeFileAtomic(target, JSON.stringify(state, null, 2))
 }
 
 // ---- migrations ------------------------------------------------------------
