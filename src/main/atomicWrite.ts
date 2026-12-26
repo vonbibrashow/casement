@@ -31,7 +31,7 @@ async function replace(target: string, data: string, rename: typeof fsRename): P
     } finally {
       await file.close()
     }
-    await renameWithRetry(temp, target, rename)
+    await retryWhileLocked(() => rename(temp, target))
   } catch (err) {
     // Best effort: a failed cleanup must not hide why the write failed.
     await rm(temp, { force: true }).catch(() => {})
@@ -39,10 +39,11 @@ async function replace(target: string, data: string, rename: typeof fsRename): P
   }
 }
 
-async function renameWithRetry(from: string, to: string, rename: typeof fsRename): Promise<void> {
+/** Run a file operation, waiting out a brief lock held by another program. */
+export async function retryWhileLocked<T>(operation: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await rename(from, to)
+      return await operation()
     } catch (err) {
       if (attempt >= RETRIES || !LOCKED.has((err as NodeJS.ErrnoException).code ?? '')) throw err
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
