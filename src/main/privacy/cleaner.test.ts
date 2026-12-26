@@ -25,9 +25,9 @@ const sessions = vi.hoisted(() => ({
   cookies: {} as Record<string, FakeCookie[]>,
   unreadable: new Set<string>(),
   broken: new Set<string>(),
-  failingOrigins: new Set<string>(),
+  unclearable: new Set<string>(),
   cleared: {} as Record<string, string[]>,
-  storages: new Set<string>(),
+  clears: [] as Record<string, unknown>[],
   writes: [] as Record<string, unknown>[],
   failingCookies: new Set<string>(),
   active: 0,
@@ -83,10 +83,11 @@ vi.mock('electron', () => ({
             )
           }
         },
-        clearStorageData: async ({ origin, storages }: { origin: string; storages: string[] }) => {
-          for (const s of storages) sessions.storages.add(s)
-          if (sessions.failingOrigins.has(origin)) throw new Error('failed')
-          ;(sessions.cleared[partition] ??= []).push(origin)
+        clearData: async (options: { origins?: string[] }) => {
+          sessions.clears.push(options)
+          if (sessions.unclearable.has(partition)) throw new Error('failed')
+          // Without origins the real call wipes the whole session.
+          ;(sessions.cleared[partition] ??= []).push(...(options.origins?.length ? options.origins : ['everything']))
         }
       }
     }
@@ -137,8 +138,8 @@ const saved = async (file: string): Promise<string> => readFile(join(dir, file),
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-clean-'))
-  Object.assign(sessions, { cookies: {}, cleared: {}, writes: [], active: 0, peak: 0 })
-  for (const set of [sessions.unreadable, sessions.broken, sessions.failingOrigins, sessions.failingCookies, sessions.storages]) set.clear()
+  Object.assign(sessions, { cookies: {}, cleared: {}, clears: [], writes: [], active: 0, peak: 0 })
+  for (const set of [sessions.unreadable, sessions.broken, sessions.unclearable, sessions.failingCookies]) set.clear()
   vi.resetModules()
   ;({ runCleanup } = await import('./cleaner'))
   ;({ noteVisitedOrigin } = await import('./origins'))
@@ -177,9 +178,25 @@ describe('runCleanup', () => {
       sameSite: 'lax',
       expirationDate: 1
     })
-    expect(sessions.storages).toContain('localstorage')
-    expect(sessions.storages).not.toContain('cookies')
-    expect(sessions.storages).not.toContain('websql')
+  })
+
+  // 'cookies' here would take whole registrable domains, kept sites included.
+  it('clears every origin in one call, in all contexts and without cookies', async () => {
+    await addPartition('panel-a')
+    await runCleanup(rules)
+    expect(sessions.clears).toEqual([
+      {
+        origins: ['https://forget.test', 'https://www.forget.test', 'http://forget.test', 'http://www.forget.test'],
+        dataTypes: ['backgroundFetch', 'cache', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'],
+        originMatchingMode: 'origin-in-all-contexts'
+      }
+    ])
+  })
+
+  it('never calls clearData without origins', async () => {
+    await addPartition('panel-a')
+    await runCleanup({ ...rules, forgetDomains: [] })
+    expect(sessions.clears).toEqual([])
   })
 
   // Chromium refuses to let an http address overwrite a Secure cookie's name.
@@ -250,15 +267,16 @@ describe('runCleanup', () => {
     expect(sessions.cleared['persist:panel-a']).toContain('https://forget.test')
   })
 
-  it('carries on past a failing session or origin', async () => {
-    await addPartition('panel-a')
-    await addPartition('panel-b')
+  it('carries on past a session that fails, without logging the sites', async () => {
+    for (const name of ['panel-a', 'panel-b', 'panel-c']) await addPartition(name)
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     sessions.broken.add('persist:panel-a')
-    sessions.failingOrigins.add('https://forget.test')
+    sessions.unclearable.add('persist:panel-b')
     await runCleanup(rules)
-    expect(sessions.cleared['persist:panel-b']).toHaveLength(3)
-    expect(logged).toHaveBeenCalledOnce()
+    expect(sessions.cleared['persist:panel-c']).toHaveLength(4)
+    expect(logged).toHaveBeenCalledTimes(2)
+    expect(logged).toHaveBeenCalledWith('Could not clear persist:panel-b', new Error('failed'))
+    expect(logged.mock.calls.flat().join(' ')).not.toContain('forget.test')
     logged.mockRestore()
   })
 

@@ -96,21 +96,19 @@ async function clearSession(
     }
   }
 
-  // Site storage (localStorage, IndexedDB, service workers, cache storage),
-  // scoped per-origin so nothing else is touched. 'cookies' is left out: clearing
-  // by origin misses domain cookies, so the one-by-one removal above does that.
-  await Promise.all(
-    originsToForget(seenUrls, cookieHosts, rules).map(async (origin) => {
-      try {
-        await ses.clearStorageData({
-          origin,
-          storages: ['filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage']
-        })
-      } catch {
-        /* nothing stored for this origin */
-      }
-    })
-  )
+  // Site storage (localStorage, IndexedDB, service workers, cache). One call for
+  // all origins, which keeps quitting inside its time limit, and in all contexts,
+  // so that data a site stored while embedded in another goes too.
+  const origins = originsToForget(seenUrls, cookieHosts, rules)
+  // Given no origins, clearData wipes the whole session.
+  if (origins.length === 0) return
+  await ses.clearData({
+    origins,
+    // Never 'cookies': here it matches whole registrable domains, which would take
+    // kept sites' cookies. The matching ones are removed one by one above.
+    dataTypes: ['backgroundFetch', 'cache', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'],
+    originMatchingMode: 'origin-in-all-contexts'
+  })
 }
 
 /**
