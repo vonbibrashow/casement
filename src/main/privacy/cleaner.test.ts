@@ -33,6 +33,8 @@ const sessions = vi.hoisted(() => ({
   clears: [] as Record<string, unknown>[],
   writes: [] as Record<string, unknown>[],
   failingCookies: new Set<string>(),
+  // Runs whenever a session's cookies are read.
+  onRead: null as (() => Promise<void>) | null,
   active: 0,
   peak: 0
 }))
@@ -65,6 +67,7 @@ vi.mock('electron', () => ({
             sessions.peak = Math.max(sessions.peak, ++sessions.active)
             await new Promise((r) => setTimeout(r, 5))
             sessions.active--
+            await sessions.onRead?.()
             if (sessions.unreadable.has(partition)) throw new Error('unreadable')
             return (sessions.cookies[partition] ?? []).map((c) => ({ ...c, hostOnly: !c.domain.startsWith('.') }))
           },
@@ -158,7 +161,7 @@ const saved = async (file: string): Promise<string> => readFile(join(dir, file),
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'casement-clean-'))
-  Object.assign(sessions, { cookies: {}, cleared: {}, clears: [], writes: [], active: 0, peak: 0 })
+  Object.assign(sessions, { cookies: {}, cleared: {}, clears: [], writes: [], onRead: null, active: 0, peak: 0 })
   for (const set of [sessions.unreadable, sessions.broken, sessions.unclearable, sessions.failingCookies]) set.clear()
   disk.failing = false
   vi.resetModules()
@@ -295,6 +298,25 @@ describe('runCleanup', () => {
       expect.arrayContaining(['https://past.forget.test:8443', 'https://tabs.forget.test'])
     )
     expect(report.hosts).toEqual(['tabs.forget.test'])
+  })
+
+  it('prunes history and saved tabs before it touches any session', async () => {
+    await addPartition('panel-a')
+    await writeState()
+    const seen: string[] = []
+    sessions.onRead = async () => void seen.push(await saved('workspace.json'), await saved('history.json'))
+    await runCleanup(rules)
+    expect(seen).toHaveLength(2)
+    expect(seen.join()).not.toMatch(/(tabs|past)\.forget\.test/)
+  })
+
+  it('clears the sessions even when the workspace cannot be saved, then reports the failure', async () => {
+    await addPartition('panel-a')
+    await writeState()
+    disk.failing = true
+    await expect(runCleanup(rules)).rejects.toThrow('crashed')
+    expect(sessions.cleared['persist:panel-a']).toContain('https://tabs.forget.test')
+    expect(await saved('workspace.json')).toContain('tabs.forget.test')
   })
 
   it('strips the newest save, not the file from before it', async () => {

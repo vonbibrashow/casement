@@ -115,8 +115,8 @@ async function clearSession(
 }
 
 /**
- * Clear cookies + site storage for every host matching the forget rules, across
- * all panel sessions, then strip matching URLs out of the saved workspace.
+ * Strip every host matching the forget rules from the history and the saved
+ * workspace, then clear its cookies + site storage across all panel sessions.
  * Everything not matched is left untouched.
  */
 export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
@@ -143,25 +143,15 @@ export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
     if (shouldForget(host, rules)) forgotten.add(host)
   }
 
-  const queue = await listPanelPartitions(app.getPath('userData'))
-  await Promise.all(
-    Array.from({ length: SESSIONS_AT_ONCE }, async () => {
-      for (let partition = queue.pop(); partition; partition = queue.pop()) {
-        try {
-          await clearSession(partition, seenUrls, rules, forgotten, report)
-        } catch (err) {
-          console.error(`Could not clear ${partition}`, err)
-        }
-      }
-    })
-  )
-
+  // What the user would see comes first, in case quitting runs out of time.
   // Browsing history: drop recorded visits to forgotten hosts.
   if (rules.clearHistory) {
     report.historyRemoved = await pruneWhere((url) => shouldForget(hostOf(url), rules))
   }
 
-  // Saved tabs pointing at forgotten hosts.
+  // Saved tabs pointing at forgotten hosts. A failed save must not leave the
+  // sessions uncleared, so it is reported at the end.
+  let failedSave: { error: unknown } | null = null
   if (rules.clearHistory && state) {
     let changed = false
     for (const ws of state.workspaces) {
@@ -197,9 +187,29 @@ export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
       }
       ws.panels = panels
     }
-    if (changed) await saveApp(state)
+    if (changed) {
+      try {
+        await saveApp(state)
+      } catch (error) {
+        failedSave = { error }
+      }
+    }
   }
 
+  const queue = await listPanelPartitions(app.getPath('userData'))
+  await Promise.all(
+    Array.from({ length: SESSIONS_AT_ONCE }, async () => {
+      for (let partition = queue.pop(); partition; partition = queue.pop()) {
+        try {
+          await clearSession(partition, seenUrls, rules, forgotten, report)
+        } catch (err) {
+          console.error(`Could not clear ${partition}`, err)
+        }
+      }
+    })
+  )
+
+  if (failedSave) throw failedSave.error
   report.hosts = [...forgotten].sort()
   return report
 }
