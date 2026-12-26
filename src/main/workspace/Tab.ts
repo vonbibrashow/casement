@@ -2,6 +2,7 @@ import { WebContentsView } from 'electron'
 import type { PanelBounds, TabUpdate } from '@shared/types'
 import { comboFromCode, resolveCommand, type CommandId } from '@shared/keymap'
 import { recordVisit, updateTitle } from '../history'
+import { noteVisitedOrigin } from '../privacy/origins'
 import { hardenSession, isPageNavigationAllowed } from '../security/harden'
 import { getSettings } from '../settings'
 import { shouldFallBack, upgradeToHttps } from './urls'
@@ -61,10 +62,17 @@ export class Tab {
       this.emit({ isLoading: false })
       pushNav()
     })
-    wc.on('did-navigate', () => {
+    wc.on('did-navigate', (_e, url) => {
+      // The upgraded page loaded (error pages do not fire this), so a later
+      // failure there must not quietly drop to plain http.
+      this.upgradedFrom = null
+      this.upgradedUrl = null
+      noteVisitedOrigin(url)
       pushNav()
       void recordVisit(wc.getURL(), wc.getTitle())
     })
+    // Embedded frames store data too, so forget-on-exit has to know about them.
+    wc.on('did-frame-navigate', (_e, url) => noteVisitedOrigin(url))
     wc.on('did-navigate-in-page', pushNav)
     wc.on('page-title-updated', (_e, title) => {
       this.emit({ title })

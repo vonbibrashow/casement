@@ -10,6 +10,7 @@ export function PrivacyModal(): JSX.Element | null {
 
 function ModalInner(): JSX.Element {
   const close = useWorkspace((s) => s.closePrivacy)
+  const forgetHosts = useWorkspace((s) => s.forgetHosts)
   const [rules, setRules] = useState<PrivacyRules | null>(null)
   const [preview, setPreview] = useState<PrivacyPreview | null>(null)
   const [report, setReport] = useState<CleanupReport | null>(null)
@@ -52,7 +53,11 @@ function ModalInner(): JSX.Element {
     setBusy(true)
     void window.workspace
       .clearNow(rules)
-      .then(setReport)
+      .then((done) => {
+        setReport(done)
+        // Open tabs would otherwise be saved straight back.
+        if (rules.clearHistory) forgetHosts(done.hosts)
+      })
       .finally(() => setBusy(false))
   }
 

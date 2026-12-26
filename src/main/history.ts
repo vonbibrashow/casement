@@ -115,6 +115,12 @@ export async function pruneExpired(): Promise<number> {
   return before - entries.length
 }
 
+/** Every recorded address: forget-on-exit needs the sites before it prunes them. */
+export async function allHistoryUrls(): Promise<string[]> {
+  await ensureLoaded()
+  return entries.map((e) => e.url)
+}
+
 /** Drop everything matching a predicate — used by forget-on-exit. */
 export async function pruneWhere(shouldDrop: (url: string) => boolean): Promise<number> {
   await ensureLoaded()

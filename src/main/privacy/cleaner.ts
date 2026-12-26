@@ -1,11 +1,12 @@
 import { app, session } from 'electron'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { AppState, PanelState, PrivacyPreview, PrivacyRules } from '@shared/types'
+import type { PanelState, PrivacyPreview, PrivacyRules } from '@shared/types'
 import { DEFAULT_RULES, hostOf, partitionHosts } from './rules'
 import { shouldForget } from './rules'
 import { loadApp, saveApp } from '../workspace/persistence'
-import { pruneWhere } from '../history'
+import { allHistoryUrls, pruneWhere } from '../history'
+import { listPanelPartitions, originsToForget, visitedOrigins } from './origins'
 
 const rulesPath = (): string => join(app.getPath('userData'), 'privacy.json')
 
@@ -47,12 +48,52 @@ export async function previewCleanup(rules: PrivacyRules): Promise<PrivacyPrevie
   return { forget: forget.sort(), keep: keep.sort() }
 }
 
-/** Every panel session partition that currently exists in the saved workspace. */
-function partitionsOf(state: AppState | null): string[] {
-  if (!state) return []
-  const ids = new Set<string>()
-  for (const ws of state.workspaces) for (const pid of Object.keys(ws.panels)) ids.add(pid)
-  return [...ids].map((id) => `persist:panel-${id}`)
+// Sessions are cleared a batch at a time, so that a profile with many closed
+// panels still finishes inside the time quitting allows.
+const SESSIONS_AT_ONCE = 8
+
+/** Remove one panel session's matching cookies, then its matching site storage. */
+async function clearSession(
+  partition: string,
+  seenUrls: string[],
+  rules: PrivacyRules,
+  forgotten: Set<string>,
+  report: CleanupReport
+): Promise<void> {
+  const ses = session.fromPartition(partition)
+
+  // Cookies: inspect each one and drop only those whose domain matches.
+  // Unreadable cookies must not leave the storage behind as well.
+  const cookies = await ses.cookies.get({}).catch((): Electron.Cookie[] => [])
+  const cookieHosts: string[] = []
+  for (const c of cookies) {
+    const host = (c.domain ?? '').replace(/^\./, '').toLowerCase().replace(/^www\./, '')
+    if (!shouldForget(host, rules)) continue
+    cookieHosts.push(host)
+    forgotten.add(host)
+    const url = `${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`
+    try {
+      await ses.cookies.remove(url, c.name)
+      report.cookiesRemoved++
+    } catch {
+      /* cookie already gone */
+    }
+  }
+
+  // Site storage (localStorage, IndexedDB, service workers, cache storage),
+  // scoped per-origin so nothing else is touched.
+  await Promise.all(
+    originsToForget(seenUrls, cookieHosts, rules).map(async (origin) => {
+      try {
+        await ses.clearStorageData({
+          origin,
+          storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage']
+        })
+      } catch {
+        /* nothing stored for this origin */
+      }
+    })
+  )
 }
 
 /**
@@ -67,54 +108,37 @@ export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
   const state = await loadApp()
   const forgotten = new Set<string>()
 
-  for (const partition of partitionsOf(state)) {
-    const ses = session.fromPartition(partition)
+  // Sites are gathered before anything is pruned. History and saved tabs name
+  // sites whose storage is cleared even when the entries themselves are kept.
+  const tabUrls = (state?.workspaces ?? []).flatMap((ws) =>
+    Object.values(ws.panels).flatMap((panel) => panel.tabs.map((t) => t.url))
+  )
+  const historyUrls = await allHistoryUrls()
+  const visited = visitedOrigins()
+  const seenUrls = [...visited, ...tabUrls, ...historyUrls]
+  // Reported hosts are what "Clear now" closes, so history only counts here when
+  // it is being cleared.
+  for (const url of [...visited, ...tabUrls, ...(rules.clearHistory ? historyUrls : [])]) {
+    const host = hostOf(url)
+    if (shouldForget(host, rules)) forgotten.add(host)
+  }
 
-    // Cookies: inspect each one and drop only those whose domain matches.
-    let cookies: Electron.Cookie[] = []
-    try {
-      cookies = await ses.cookies.get({})
-    } catch {
-      continue
-    }
-    for (const c of cookies) {
-      const host = (c.domain ?? '').replace(/^\./, '').toLowerCase().replace(/^www\./, '')
-      if (!shouldForget(host, rules)) continue
-      const url = `${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`
-      try {
-        await ses.cookies.remove(url, c.name)
-        report.cookiesRemoved++
-        forgotten.add(host)
-      } catch {
-        /* cookie already gone */
-      }
-    }
-
-    // Site storage (localStorage, IndexedDB, service workers, cache storage)
-    // for the same hosts, scoped per-origin so nothing else is touched.
-    for (const host of [...forgotten]) {
-      for (const scheme of ['https', 'http']) {
+  const queue = await listPanelPartitions(app.getPath('userData'))
+  await Promise.all(
+    Array.from({ length: SESSIONS_AT_ONCE }, async () => {
+      for (let partition = queue.pop(); partition; partition = queue.pop()) {
         try {
-          await ses.clearStorageData({
-            origin: `${scheme}://${host}`,
-            storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'websql', 'serviceworkers', 'cachestorage']
-          })
-        } catch {
-          /* nothing stored for this origin */
+          await clearSession(partition, seenUrls, rules, forgotten, report)
+        } catch (err) {
+          console.error(`Could not clear ${partition}`, err)
         }
       }
-    }
-  }
+    })
+  )
 
   // Browsing history: drop recorded visits to forgotten hosts.
   if (rules.clearHistory) {
-    const dropped = await pruneWhere((url) => {
-      const host = hostOf(url)
-      if (!shouldForget(host, rules)) return false
-      forgotten.add(host)
-      return true
-    })
-    report.historyRemoved = dropped
+    report.historyRemoved = await pruneWhere((url) => shouldForget(hostOf(url), rules))
   }
 
   // Saved tabs pointing at forgotten hosts.
@@ -124,10 +148,8 @@ export async function runCleanup(rules: PrivacyRules): Promise<CleanupReport> {
       const panels: Record<string, PanelState> = {}
       for (const [pid, panel] of Object.entries(ws.panels)) {
         const kept = panel.tabs.filter((t) => {
-          const host = hostOf(t.url)
-          const drop = shouldForget(host, rules)
+          const drop = shouldForget(hostOf(t.url), rules)
           if (drop) {
-            forgotten.add(host)
             report.tabsRemoved++
             changed = true
           }

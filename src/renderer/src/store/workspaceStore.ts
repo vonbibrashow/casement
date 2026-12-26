@@ -24,6 +24,7 @@ import {
   type SplitEdge
 } from '../layout/tree'
 import { buildTemplateBody, type WorkspaceTemplate } from '../templates'
+import { forgetTabs } from './forget'
 
 export interface DropTarget {
   panelId: string
@@ -165,6 +166,9 @@ interface WorkspaceStore {
   sleepBackgroundTabs(): void
 
   applyTabUpdate(update: TabUpdate): void
+
+  /** Close tabs on these sites, so a cleanup is not undone by the next save. */
+  forgetHosts(hosts: string[]): void
 }
 
 function freshTab(url?: string): TabState {
@@ -659,6 +663,15 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
         }
       }
       if (changed) commit(get().layout, next, get().focusedPanelId)
+    },
+
+    forgetHosts(hosts) {
+      for (const [id, doc] of inactiveDocs) {
+        inactiveDocs.set(id, { ...doc, panels: forgetTabs(doc.panels, hosts, freshTab) })
+      }
+      const { layout, panels, focusedPanelId } = get()
+      // commit drops the native views and schedules the save.
+      commit(layout, forgetTabs(panels, hosts, freshTab), focusedPanelId)
     },
 
     applyTabUpdate(update) {

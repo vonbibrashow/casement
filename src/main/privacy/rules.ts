@@ -3,8 +3,10 @@
 // banking sessions survive and don't have to be re-verified every time.
 
 import type { PrivacyRules } from '@shared/types'
+import { hostOf } from '@shared/host'
 
 export type { PrivacyRules }
+export { hostOf }
 
 export const DEFAULT_RULES: PrivacyRules = {
   enabled: false,
@@ -21,15 +23,6 @@ export const DEFAULT_RULES: PrivacyRules = {
  * blocklist. Matched against the hostname only.
  */
 const ADULT_PATTERNS = ['porn', 'xxx', 'xnxx', 'xvideos', 'pornhub', 'redtube', 'youporn', 'brazzers', 'onlyfans', 'hentai', 'nsfw', 'camsoda', 'chaturbate', 'stripchat', 'adultfriend', 'escort', 'fetish']
-
-/** Hostname of a URL, lowercased; '' when the URL is unparseable. */
-export function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, '')
-  } catch {
-    return ''
-  }
-}
 
 /** True when `host` is `domain` or a subdomain of it. */
 function matchesDomain(host: string, domain: string): boolean {
