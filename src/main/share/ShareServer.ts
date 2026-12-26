@@ -6,6 +6,7 @@ import type { WebContents } from 'electron'
 import type { ShareEndpoint, ShareInfo } from '@shared/types'
 import { ShareSession } from './ShareSession'
 import { clientPage } from './clientPage'
+import { parseRequestUrl } from './request'
 import { Tunnel } from './tunnel'
 
 // Preferred port, with a small fallback range so a second instance (or any
@@ -80,7 +81,12 @@ export class ShareServer {
   private async ensureServer(): Promise<void> {
     if (this.server) return
     const server = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+      const url = parseRequestUrl(req.url)
+      if (!url) {
+        res.writeHead(400, { 'content-type': 'text/plain' })
+        res.end('Bad request.')
+        return
+      }
       const token = url.pathname.startsWith('/s/') ? url.pathname.slice(3) : ''
       const session = [...this.sessions.values()].find((s) => tokenMatches(s.token, token))
       if (!session) {
@@ -99,7 +105,11 @@ export class ShareServer {
 
     const wss = new WebSocketServer({ noServer: true })
     server.on('upgrade', (req, socket, head) => {
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+      const url = parseRequestUrl(req.url)
+      if (!url) {
+        socket.destroy()
+        return
+      }
       const token = url.searchParams.get('token') ?? ''
       const session = [...this.sessions.values()].find((s) => tokenMatches(s.token, token))
       if (url.pathname !== '/ws' || !session) {

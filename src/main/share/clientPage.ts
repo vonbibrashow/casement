@@ -154,10 +154,11 @@ export function clientPage(token: string): string {
   });
   cv.addEventListener('wheel', function (e) {
     if (!control) return; e.preventDefault();
-    var p = norm(e); send({ type:'wheel', x:p.x, y:p.y, deltaX:-e.deltaX, deltaY:-e.deltaY, modifiers:mods(e) });
+    var p = norm(e); send({ type:'wheel', x:p.x, y:p.y, deltaX:e.deltaX, deltaY:e.deltaY, modifiers:mods(e) });
   }, { passive:false });
 
-  // Touch scrolling → wheel deltas.
+  // Touch scrolling → wheel deltas, negated: the page follows the finger, so
+  // dragging up scrolls down.
   var last = null;
   cv.addEventListener('touchstart', function (e) {
     if (e.touches.length === 1) last = { x:e.touches[0].clientX, y:e.touches[0].clientY };
@@ -168,7 +169,7 @@ export function clientPage(token: string): string {
     var t = e.touches[0], dx = t.clientX - last.x, dy = t.clientY - last.y;
     if (Math.abs(dx) + Math.abs(dy) > 2) {
       var r = cv.getBoundingClientRect();
-      send({ type:'wheel', x:(t.clientX-r.left)/r.width, y:(t.clientY-r.top)/r.height, deltaX:dx, deltaY:dy, modifiers:0 });
+      send({ type:'wheel', x:(t.clientX-r.left)/r.width, y:(t.clientY-r.top)/r.height, deltaX:-dx, deltaY:-dy, modifiers:0 });
       last = { x:t.clientX, y:t.clientY };
     }
   }, { passive:false });

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { WebContents } from 'electron'
 import type { WebSocket } from 'ws'
 import type { PendingGuest, ShareClient } from '@shared/types'
+import { parseGuestMessage } from './request'
 
 // A shared panel. Frames go out via the Chrome DevTools Protocol screencast on
 // that panel's own WebContents; guest input comes back in via Input.dispatch*.
@@ -272,12 +273,8 @@ export class ShareSession {
   private handleGuestMessage(raw: string): void {
     const wc = this.target
     if (!wc || wc.isDestroyed()) return
-    let msg: Record<string, unknown>
-    try {
-      msg = JSON.parse(raw) as Record<string, unknown>
-    } catch {
-      return
-    }
+    const msg = parseGuestMessage(raw)
+    if (!msg) return
 
     // Navigation controls are part of "ownership" of the shared panel.
     if (msg.type === 'nav') {
