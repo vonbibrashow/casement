@@ -9,6 +9,7 @@ import { DEFAULT_RULES } from './rules'
 let dir: string
 // Re-imported per test: history and visited origins live in module memory.
 let runCleanup: typeof import('./cleaner').runCleanup
+let previewCleanup: typeof import('./cleaner').previewCleanup
 let noteVisitedOrigin: typeof import('./origins').noteVisitedOrigin
 let loadRules: typeof import('./cleaner').loadRules
 let saveRules: typeof import('./cleaner').saveRules
@@ -139,8 +140,12 @@ async function addPartition(name: string): Promise<void> {
   await mkdir(join(dir, 'Partitions', name), { recursive: true })
 }
 
-async function writeState(): Promise<void> {
-  const tabs = [tab('t1', 'https://tabs.forget.test/'), tab('t2', 'https://keep.forget.test/')]
+async function writeState(...others: string[]): Promise<void> {
+  const tabs = [
+    tab('t1', 'https://tabs.forget.test/'),
+    tab('t2', 'https://keep.forget.test/'),
+    ...others.map((url, i) => tab(`other-${i}`, url))
+  ]
   const panel = { id: 'panel-a', tabs, activeTabId: 't1' }
   const doc = {
     id: 'w',
@@ -165,7 +170,7 @@ beforeEach(async () => {
   for (const set of [sessions.unreadable, sessions.broken, sessions.unclearable, sessions.failingCookies]) set.clear()
   disk.failing = false
   vi.resetModules()
-  ;({ runCleanup, loadRules, saveRules } = await import('./cleaner'))
+  ;({ runCleanup, previewCleanup, loadRules, saveRules } = await import('./cleaner'))
   ;({ writeFileAtomic } = await import('../atomicWrite'))
   ;({ noteVisitedOrigin } = await import('./origins'))
 })
@@ -183,6 +188,16 @@ describe('saveRules', () => {
     disk.failing = true
     await expect(saveRules({ ...rules, clearAdult: true })).rejects.toThrow('crashed')
     expect(await loadRules()).toEqual(rules)
+  })
+})
+
+describe('previewCleanup', () => {
+  it('lists the sites of saved tabs, and nothing that is not a site', async () => {
+    await writeState('casement://search/?q=bread', 'about:blank', 'file://server/x', 'http://plain.test/')
+    expect(await previewCleanup(rules)).toEqual({
+      forget: ['tabs.forget.test'],
+      keep: ['keep.forget.test', 'plain.test']
+    })
   })
 })
 

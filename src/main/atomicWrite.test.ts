@@ -2,8 +2,8 @@ import { renameSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { pendingWrites, writeFileAtomic, writeFileAtomicSync } from './atomicWrite'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { pendingWrites, retryWhileLockedSync, writeFileAtomic, writeFileAtomicSync } from './atomicWrite'
 
 let dir: string
 let target: string
@@ -104,5 +104,14 @@ describe('writeFileAtomicSync', () => {
     let n = 0
     writeFileAtomicSync(target, 'x', (a, b) => (++n < 3 ? failSync('EPERM')() : renameSync(a, b)))
     expect(await readFile(target, 'utf8')).toBe('x')
+  })
+
+  it.each([
+    ['EBUSY', 6],
+    ['ENOENT', 1]
+  ])('tries an operation that keeps failing with %s %i times', (code, times) => {
+    const operation = vi.fn(failSync(code))
+    expect(() => retryWhileLockedSync(operation)).toThrow(code)
+    expect(operation).toHaveBeenCalledTimes(times)
   })
 })

@@ -3,8 +3,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const fake = vi.hoisted(() => ({ folder: '' }))
+const fake = vi.hoisted(() => ({ folder: '', lockedReads: 0 }))
 vi.mock('electron', () => ({ app: { getPath: () => fake.folder } }))
+
+// Another program holds the settings file for the next few reads.
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  const readFileSync = (file: string, encoding: 'utf8'): string => {
+    if (file.endsWith('settings.json') && fake.lockedReads > 0) {
+      fake.lockedReads--
+      throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    }
+    return real.readFileSync(file, encoding)
+  }
+  return { ...real, readFileSync }
+})
 
 const inProfile = (name: string): string => join(fake.folder, name)
 
@@ -45,6 +58,17 @@ it('uses Google and leaves the file alone when it holds something else', async (
 it('does not take a file it cannot read for a new install', async () => {
   mkdirSync(inProfile('settings.json'))
   expect((await start()).getSettings().searchEngine).toBe('google')
+})
+
+it('waits out a short lock at startup, so that a later change loses nothing', async () => {
+  writeFileSync(inProfile('settings.json'), '{"searchEngine":"bing","blockedSites":["a.com"]}')
+  const { getSettings, setSettings } = await start()
+  fake.lockedReads = 2
+  setSettings({ blockedSites: [...getSettings().blockedSites, 'b.com'] })
+  expect(JSON.parse(readFileSync(inProfile('settings.json'), 'utf8'))).toMatchObject({
+    searchEngine: 'bing',
+    blockedSites: ['a.com', 'b.com']
+  })
 })
 
 it('cleans and saves what is set', async () => {

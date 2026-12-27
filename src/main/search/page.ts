@@ -4,14 +4,13 @@ import type { RankedResult } from './types'
 export interface PageModel {
   query: string
   results: RankedResult[]
+  /** How many of the sources answered, which decides what a page without results may claim. */
+  answers: 'all' | 'some' | 'none' | 'not asked'
   notes: string[]
-  /** The one-time code the page's Boost, Block and Undo buttons send back. */
-  code: string
+  /** The one-time code the page's Boost, Block and Undo buttons send back. Null leaves them out. */
+  code: string | null
   notice: { text: string; undoSite: string } | null
 }
-
-/** A page carrying this note is not told there were no results: nobody knows that. */
-export const FAILED_NOTE = 'Something went wrong with this search.'
 
 export const PAGE_HEADERS: Record<string, string> = {
   'content-type': 'text/html; charset=utf-8',
@@ -61,27 +60,40 @@ ${content}
 </form>`
 }
 
-function card(result: RankedResult, code: string): string {
+function card(result: RankedResult, code: string | null): string {
   const { site, boosted, credit } = result
   const details = [...result.facts, ...(boosted ? ['You boosted this'] : [])].map(escapeHtml)
   details.push(`<a href="${escapeHtml(credit.url)}">${escapeHtml(credit.text)}</a>`)
   const boost = boosted
     ? button('clear', 'Remove boost', `Remove boost for ${site}`)
     : button('boost', 'Boost', `Boost ${site}`)
+  const actions =
+    code === null
+      ? ''
+      : rateForm(code, site, 'actions', `${boost}\n${button('block', 'Block', `Block ${site}`)}`)
   return `<article>
 <h2><a href="${escapeHtml(result.url)}">${escapeHtml(result.title)}</a></h2>
 <p class="quiet">${escapeHtml(site)}</p>
 ${result.snippet ? `<p>${escapeHtml(result.snippet)}</p>` : ''}
 <div class="foot">
 <p class="quiet">${details.join(' · ')}</p>
-${rateForm(code, site, 'actions', `${boost}\n${button('block', 'Block', `Block ${site}`)}`)}
+${actions}
 </div>
 </article>`
 }
 
-function body({ query, results, notes, code, notice }: PageModel): string {
+/** What can truthfully be said when there is nothing to show. */
+function emptyText(query: string, answers: PageModel['answers']): string {
+  if (answers === 'not asked') {
+    return 'No sources are switched on. Turn one on in Settings, under Casement search.'
+  }
+  return `No results for "${escapeHtml(query)}"${answers === 'some' ? ' from the sources that answered' : ''}.`
+}
+
+function body({ query, results, answers, notes, code, notice }: PageModel): string {
   const undo =
     notice &&
+    code !== null &&
     rateForm(
       code,
       notice.undoSite,
@@ -97,9 +109,10 @@ function body({ query, results, notes, code, notice }: PageModel): string {
   if (results.length) {
     return [undo, elsewhere, ...results.map((result) => card(result, code)), ...noted].join('\n')
   }
-  if (notes.includes(FAILED_NOTE)) return [undo, ...noted, elsewhere].join('\n')
-  const none = `<p>No results for "${escapeHtml(query)}".</p>`
-  return [undo, none, elsewhere, ...noted].join('\n')
+  // Whether there are results is then unknown, so the notes speak for themselves.
+  if (answers === 'none') return [undo, ...noted, elsewhere].join('\n')
+  const empty = `<p>${emptyText(query, answers)}</p>`
+  return [undo, empty, elsewhere, ...noted].join('\n')
 }
 
 export function renderPage(model: PageModel): string {

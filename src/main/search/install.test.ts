@@ -27,12 +27,18 @@ vi.mock('../settings', () => ({
   setSettings: (next: Partial<AppSettings>) => Object.assign(fake.settings, next)
 }))
 
-import { installSearch } from './install'
+import { installSearch, setGuestCheck } from './install'
 
-let handle: (request: Request) => Promise<Response>
-installSearch({
-  protocol: { handle: (_scheme: string, handler: typeof handle) => (handle = handler) }
-} as unknown as Session)
+type Handle = (request: Request) => Promise<Response>
+
+/** The search page as the panel with this partition gets it. */
+function install(partition: string): Handle {
+  let handle!: Handle
+  const handleScheme = (_scheme: string, handler: Handle) => (handle = handler)
+  installSearch({ protocol: { handle: handleScheme } } as unknown as Session, partition)
+  return handle
+}
+const handle = install('persist:panel-a')
 
 // Replies are remembered, so every test searches for its own words.
 const search = async (query: string): Promise<string> =>
@@ -72,4 +78,29 @@ it('saves a block pressed on the page', async () => {
   const body = new URLSearchParams({ code, site: 'mill.test', action: 'block' })
   await handle(new Request('casement://search/rate', { method: 'POST', body }))
   expect(fake.settings).toMatchObject({ boostedSites: ['kept.test'], blockedSites: ['mill.test'] })
+})
+
+it('refuses Block only in the panel that guests may control, and only for as long', async () => {
+  const other = install('persist:panel-b')
+  fake.hits = [{ objectID: '1', title: 'Millet flour', url: 'https://mill.test/millet' }]
+  const open = async (panel: Handle) =>
+    (await panel(new Request('casement://search/?q=millet'))).text()
+  const block = async (panel: Handle, page: string) => {
+    const code = /name="code" value="(\w+)"/.exec(page)![1]
+    const body = new URLSearchParams({ code, site: 'mill.test', action: 'block' })
+    return panel(new Request('casement://search/rate', { method: 'POST', body }))
+  }
+  const [before, elsewhere] = [await open(handle), await open(other)]
+
+  let controlled = 'persist:panel-a'
+  setGuestCheck((partition) => partition === controlled)
+  expect(await (await block(handle, before)).text()).toContain('shared with control')
+  expect(await open(handle)).not.toContain('method="post"')
+  expect(fake.settings.blockedSites).toEqual([])
+  expect((await block(other, elsewhere)).status).toBe(303)
+
+  fake.settings.blockedSites = []
+  controlled = ''
+  expect((await block(handle, await open(handle))).status).toBe(303)
+  expect(fake.settings.blockedSites).toEqual(['mill.test'])
 })

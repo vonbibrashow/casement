@@ -271,6 +271,11 @@ export class ShareServer {
     return this.sessions.has(panelId)
   }
 
+  /** Whether a guest in this panel can, or could on joining, press what is on its page. */
+  guestsMayControl(panelId: string): boolean {
+    return this.sessions.get(panelId)?.allowControl ?? false
+  }
+
   disposeAll(): void {
     this.tunnel.stop()
     for (const s of this.sessions.values()) s.dispose()

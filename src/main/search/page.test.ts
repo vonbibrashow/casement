@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FAILED_NOTE, PAGE_HEADERS, renderPage, type PageModel } from './page'
+import { PAGE_HEADERS, renderPage, type PageModel } from './page'
 import type { RankedResult } from './types'
 
 const result = (over: Partial<RankedResult> = {}): RankedResult => ({
@@ -17,7 +17,15 @@ const result = (over: Partial<RankedResult> = {}): RankedResult => ({
 })
 
 const page = (over: Partial<PageModel> = {}): string =>
-  renderPage({ query: 'bread', results: [result()], notes: [], code: 'c0de', notice: null, ...over })
+  renderPage({
+    query: 'bread',
+    results: [result()],
+    answers: 'all',
+    notes: [],
+    code: 'c0de',
+    notice: null,
+    ...over
+  })
 
 /** Where each piece first appears, so tests can say what comes before what. */
 const positions = (html: string, pieces: string[]): number[] =>
@@ -130,16 +138,45 @@ describe('renderPage', () => {
   })
 
   it('says when there are no results, then offers Google', () => {
-    const html = page({ query: 'x', results: [], notes: ['Hacker News did not respond.'] })
+    const html = page({ query: 'x<', results: [] })
 
-    inOrder(html, ['No results for "x".', 'Search Google instead', 'Hacker News did not respond.'])
+    inOrder(html, ['<p>No results for "x&lt;".</p>', 'Search Google instead'])
   })
 
-  it('does not claim there are no results when the search failed', () => {
-    const html = page({ results: [], notes: [FAILED_NOTE] })
+  it('claims no more than the sources that answered can tell', () => {
+    const notes = ['Hacker News did not respond.']
+    const html = page({ query: 'x', results: [], answers: 'some', notes })
 
-    inOrder(html, [FAILED_NOTE, 'Search Google instead'])
+    inOrder(html, [
+      '<p>No results for "x" from the sources that answered.</p>',
+      'Search Google instead',
+      'Hacker News did not respond.'
+    ])
+  })
+
+  it('does not claim there are no results when nothing answered', () => {
+    const html = page({ results: [], answers: 'none', notes: ['A source note.'] })
+
+    inOrder(html, ['A source note.', 'Search Google instead'])
     expect(html).not.toContain('No results')
+  })
+
+  it('says how to turn a source on when none was asked', () => {
+    const html = page({ results: [], answers: 'not asked' })
+
+    inOrder(html, [
+      '<p>No sources are switched on. Turn one on in Settings, under Casement search.</p>',
+      'Search Google instead'
+    ])
+    expect(html).not.toContain('No results')
+  })
+
+  it('shows results without buttons when it has no code', () => {
+    const html = page({ code: null, results: [result({ boosted: true })] })
+
+    inOrder(html, ['>Why bread rises<', 'You boosted this', '>Hacker News</a></p>'])
+    expect(html).not.toContain('method="post"')
+    expect(html).not.toContain('name="action"')
   })
 
   it('puts a block notice above the results and notes below them', () => {

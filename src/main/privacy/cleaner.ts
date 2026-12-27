@@ -7,7 +7,7 @@ import { shouldForget } from './rules'
 import { pendingWrites, retryWhileLocked, writeFileAtomic } from '../atomicWrite'
 import { loadApp, saveApp } from '../workspace/persistence'
 import { allHistoryUrls, pruneWhere } from '../history'
-import { listPanelPartitions, originsToForget, visitedOrigins } from './origins'
+import { listPanelPartitions, originsToForget, visitedOrigins, webOrigin } from './origins'
 
 const rulesPath = (): string => join(app.getPath('userData'), 'privacy.json')
 
@@ -42,8 +42,8 @@ export async function previewCleanup(rules: PrivacyRules): Promise<PrivacyPrevie
   for (const ws of state?.workspaces ?? []) {
     for (const panel of Object.values(ws.panels)) {
       for (const tab of panel.tabs) {
-        const h = hostOf(tab.url)
-        if (h) hosts.add(h)
+        // The search page and other internal addresses have a host but are not sites.
+        if (webOrigin(tab.url)) hosts.add(hostOf(tab.url))
       }
     }
   }

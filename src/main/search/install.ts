@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import shippedList from './ai-blocklist.txt?raw'
 import { getSettings, setSettings } from '../settings'
 import { createAiSites } from './aiSites'
-import { createSearchHandler } from './service'
+import { createSearchHandler, type SearchHandler } from './service'
 import { Sources, type FetchLike } from './sources'
 
 /** Has no effect once the app is ready, so it must be called before that. */
@@ -13,7 +13,7 @@ export function registerSearchScheme(): void {
   ])
 }
 
-function createHandler(): (request: Request) => Promise<Response> {
+function createHandler(): SearchHandler {
   // Without "persist:" it lives in memory only, and it shares nothing with the panels.
   const outside = session.fromPartition('casement-search')
   const fetch: FetchLike = (url, init) =>
@@ -43,10 +43,17 @@ function createHandler(): (request: Request) => Promise<Response> {
   })
 }
 
-let handler: ReturnType<typeof createHandler> | null = null
+let guestsMayControl: (partition: string) => boolean = () => false
+
+/** Who to ask whether guests may control the panel with this partition just now. */
+export function setGuestCheck(check: (partition: string) => boolean): void {
+  guestsMayControl = check
+}
+
+let handler: SearchHandler | null = null
 
 /** Serve the search page in a panel's session. One handler serves every panel. */
-export function installSearch(ses: Session): void {
-  handler ??= createHandler()
-  ses.protocol.handle('casement', handler)
+export function installSearch(ses: Session, partition: string): void {
+  const answer = (handler ??= createHandler())
+  ses.protocol.handle('casement', (request) => answer(request, () => !guestsMayControl(partition)))
 }

@@ -155,7 +155,7 @@ function ModalInner(): JSX.Element {
               </Row>
               <p className="pb-1 pt-1 text-[11px] leading-relaxed text-slate-500">
                 No cookies or account details are sent. Searches are not added to History, but an open results tab is
-                saved with its workspace.
+                saved with its workspace. About once a week, a search also fetches the AI blocklist from GitHub.
               </p>
             </Section>
 

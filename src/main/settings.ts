@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { existsSync, readFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AppSettings, SearchEngine } from '@shared/types'
-import { writeFileAtomicSync } from './atomicWrite'
+import { retryWhileLockedSync, writeFileAtomicSync } from './atomicWrite'
 import { cleanSettings, initialSettings } from './settingsDefaults'
 
 // User preferences, kept in memory and mirrored to settings.json. Several of
@@ -31,7 +31,9 @@ export function setSettings(next: Partial<AppSettings>): AppSettings {
 /** Null only when there is no file: one that cannot be read is not a new install. */
 function readSaved(): string | null {
   try {
-    return readFileSync(filePath(), 'utf8')
+    // A file locked for a moment would otherwise read as empty, and the next change would then
+    // write the defaults over it.
+    return retryWhileLockedSync(() => readFileSync(filePath(), 'utf8'))
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : ''
   }

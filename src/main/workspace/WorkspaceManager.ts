@@ -17,6 +17,7 @@ import {
   resolvePermission,
   setPromptWindow
 } from '../security/permissions'
+import { setGuestCheck } from '../search/install'
 import { getSettings, setSettings, searchUrlFor } from '../settings'
 import { clearHistory, historyCount, listHistory, removeEntry } from '../history'
 import { IPC } from '@shared/ipc'
@@ -35,6 +36,7 @@ export class WorkspaceManager {
   constructor(private window: BrowserWindow) {
     this.registerIpc()
     this.shares.onChange(() => this.emit(IPC.shareUpdate, this.shares.list()))
+    setGuestCheck((partition) => this.shares.guestsMayControl(partition.replace('persist:panel-', '')))
     // Permission prompts are rendered by this window's chrome.
     setPromptWindow(window)
     window.on('closed', () => {

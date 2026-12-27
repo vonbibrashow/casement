@@ -73,7 +73,8 @@ A results page built into Casement, at `casement://search/`. New installs start
 with it. If you already used Casement, your search engine stays as it was.
 
 To turn it on or off, choose **Search engine** in Settings: *Casement
-(human-first)* or another engine.
+(human-first)* or another engine. New tabs have their own setting, **New tab
+page**: `casement://search/` opens Casement search.
 
 It has two sources: Hacker News (`hn.algolia.com`) and Stack Exchange
 (`api.stackexchange.com`, on Stack Overflow, Super User and Seasoned Advice
@@ -97,8 +98,8 @@ fetched from GitHub about once a week, when you search. Casement does not judge
 whether a page was written by AI; a site that is not on the list can still appear.
 
 **Boost** on a result ranks its site higher and keeps it from being hidden by the
-blocklist. **Block** hides the site. Both can be undone in Settings, and both are
-kept by forget-on-exit.
+blocklist. **Block** hides the site. Both can be undone in Settings, and
+forget-on-exit does not clear them.
 
 **Daily allowance.** Stack Exchange allows about 300 free requests a day per
 network address. A new search uses one for each site, so about 100 searches with
@@ -182,7 +183,9 @@ but scoped to **one browser panel**. Click the share icon in a panel's chrome
 The guest opens the link in any browser — nothing to install. They see the live
 panel and, unless you switch to view-only, can click, type, scroll and navigate
 **inside that panel only**: no access to your other panels, workspaces, files, or
-the app itself. The share follows the panel's active tab.
+the app itself. The share follows the panel's active tab. **Boost** and **Block** in
+Casement search change a setting of the whole app, so both, and **Undo**, are off
+in a panel while it is shared with control.
 
 How it works: frames stream out of that panel's own `WebContents` via the Chrome
 DevTools Protocol screencast; guest input comes back as `Input.dispatch*Event`.

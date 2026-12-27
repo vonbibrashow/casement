@@ -9,7 +9,7 @@ import type { PrivacyRules } from '@shared/types'
 import { hostOf, shouldForget } from './rules'
 
 /** A URL's origin, or null unless it is a web address. */
-function webOrigin(url: string): string | null {
+export function webOrigin(url: string): string | null {
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null

@@ -7,6 +7,7 @@ import type { SitePrefs, SourceResult } from './types'
 const CHOICE: SourceChoice = { hackerNews: true, stackExchangeSites: [] }
 const OUT_OF_DATE = 'This page is out of date. Please search again.'
 const FAILED = 'Something went wrong with this search.'
+const SHARED = 'Boost and Block are off while this panel is shared with control.'
 
 const result = (site: string): SourceResult => ({
   url: `https://${site}/bread`,
@@ -22,6 +23,7 @@ const result = (site: string): SourceResult => ({
 function setup(found = ['one.example', 'two.example']) {
   let prefs: SitePrefs = { boosted: [], blocked: [] }
   const search = vi.fn<SearchDeps['sources']['search']>(async () => ({
+    asked: 1,
     lists: [found.map(result)],
     notes: []
   }))
@@ -35,7 +37,9 @@ function setup(found = ['one.example', 'two.example']) {
     setPrefs,
     aiSites: () => new Set()
   }
-  const handle = createSearchHandler(deps)
+  const panel = { mayRate: true }
+  const handler = createSearchHandler(deps)
+  const handle = (request: Request) => handler(request, () => panel.mayRate)
 
   const get = (url = 'casement://search/?q=bread') => handle(new Request(url))
   const html = async (url?: string) => (await get(url)).text()
@@ -45,7 +49,7 @@ function setup(found = ['one.example', 'two.example']) {
     )
   const code = async (url?: string) => /name="code" value="([0-9a-f]+)"/.exec(await html(url))![1]
 
-  return { deps, handle, get, html, rate, code, search, setPrefs, prefs: () => prefs }
+  return { deps, panel, handle, get, html, rate, code, search, setPrefs, prefs: () => prefs }
 }
 
 describe('the search page', () => {
@@ -121,6 +125,124 @@ describe('the search page', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(search).not.toHaveBeenCalled()
     expect(setPrefs).not.toHaveBeenCalled()
+  })
+})
+
+describe('what the sources answered', () => {
+  const HN = 'Hacker News did not respond.'
+  const LIMIT = "Stack Exchange's daily limit is used up. Try again tomorrow."
+
+  it('says that everything else is shown only when results are', async () => {
+    const { html, search } = setup()
+    const lists = [[result('one.example')]]
+
+    search.mockResolvedValue({ asked: 3, lists, notes: [HN, LIMIT] })
+    const shown = await html()
+    expect(shown).toContain(`<p>${HN} Showing everything else.</p>`)
+    expect(shown).toContain('used up. Try again tomorrow.</p>')
+
+    // The source answered, but ranking drops what shares no word with the search.
+    search.mockResolvedValue({ asked: 3, lists, notes: [HN, LIMIT] })
+    const empty = await html('casement://search/?q=unrelated')
+    expect(empty).toContain('No results for "unrelated" from the sources that answered.')
+    expect(empty).toContain(`<p>${HN}</p>`)
+    expect(empty).not.toContain('Showing everything else')
+  })
+
+  it.each([
+    ['every source answers', { asked: 2, lists: [[], []], notes: [] }, 'No results for "bread".'],
+    ['no source answers', { asked: 1, lists: [], notes: [HN] }, HN]
+  ])('says no more than it knows when %s', async (_name, outcome, text) => {
+    const { html, search } = setup()
+    search.mockResolvedValue(outcome)
+
+    const page = await html()
+
+    expect(page).toContain(`<p>${text}</p>`)
+    expect(page.includes('No results')).toBe(outcome.lists.length > 0)
+    expect(page).toContain('Search Google instead')
+  })
+
+  it('says so when every source is off, and leaves the blocklist alone', async () => {
+    const { deps, html, search } = setup()
+    const aiSites = vi.spyOn(deps, 'aiSites')
+    search.mockResolvedValue({ asked: 0, lists: [], notes: [] })
+
+    const page = await html()
+
+    expect(page).toContain('No sources are switched on.')
+    expect(page).not.toContain(FAILED)
+    expect(aiSites).not.toHaveBeenCalled()
+  })
+})
+
+describe('in a panel that guests may control', () => {
+  it('shows results without Boost or Block', async () => {
+    const { html, panel } = setup()
+    panel.mayRate = false
+
+    const page = await html()
+
+    expect(page).toContain('https://one.example/bread')
+    expect(page).not.toContain('method="post"')
+  })
+
+  it('refuses a button on a page from before, and saves nothing', async () => {
+    const { code, rate, html, panel, setPrefs } = setup()
+    const issued = await code()
+    panel.mayRate = false
+
+    const response = await rate({ code: issued, action: 'block', site: 'one.example' })
+
+    expect(response.status).toBe(200)
+    const page = await response.text()
+    expect(page).toContain(SHARED)
+    expect(page).toMatch(/name="q"[^>]*value="bread"/)
+    expect(page).not.toContain('No results')
+    expect(page).not.toContain('method="post"')
+    expect(setPrefs).not.toHaveBeenCalled()
+    expect(await html()).not.toContain('Blocked one.example.')
+  })
+
+  it('gives the same reason for a code it does not know', async () => {
+    const { rate, panel } = setup()
+    panel.mayRate = false
+
+    const page = await (await rate({ code: 'x', action: 'block', site: 'one.example' })).text()
+
+    expect(page).toContain(SHARED)
+    expect(page).not.toContain(OUT_OF_DATE)
+  })
+
+  it('goes by the moment the answer is ready, not when the search began', async () => {
+    const { html, panel, search } = setup()
+    search.mockImplementation(async () => {
+      panel.mayRate = false
+      return { asked: 1, lists: [[result('one.example')]], notes: [] }
+    })
+
+    expect(await html()).not.toContain('method="post"')
+  })
+
+  it('keeps Undo for the next page of a panel that may use it', async () => {
+    const { code, rate, html, panel } = setup()
+    await rate({ code: await code(), action: 'block', site: 'one.example' })
+
+    panel.mayRate = false
+    expect(await html()).not.toContain('Undo')
+    panel.mayRate = true
+    expect(await html()).toContain('>Undo<')
+  })
+
+  it('can boost again once that has ended', async () => {
+    const { code, rate, panel, prefs } = setup()
+    panel.mayRate = false
+    await rate({ code: 'x' })
+    panel.mayRate = true
+
+    await rate({ code: await code(), action: 'boost', site: 'one.example' })
+
+    expect(prefs().boosted).toEqual(['one.example'])
   })
 })
 

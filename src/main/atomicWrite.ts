@@ -53,15 +53,7 @@ export function writeFileAtomicSync(target: string, data: string, rename = renam
     } finally {
       closeSync(file)
     }
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return rename(temp, target)
-      } catch (err) {
-        if (attempt >= RETRIES || !isLocked(err)) throw err
-        // The only way to wait without returning to the caller.
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_DELAY_MS)
-      }
-    }
+    retryWhileLockedSync(() => rename(temp, target))
   } catch (err) {
     try {
       rmSync(temp, { force: true })
@@ -100,6 +92,19 @@ export async function retryWhileLocked<T>(operation: () => Promise<T>): Promise<
     } catch (err) {
       if (attempt >= RETRIES || !isLocked(err)) throw err
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+    }
+  }
+}
+
+/** Like retryWhileLocked, for callers that cannot wait for a promise. */
+export function retryWhileLockedSync<T>(operation: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return operation()
+    } catch (err) {
+      if (attempt >= RETRIES || !isLocked(err)) throw err
+      // The only way to wait without returning to the caller.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_DELAY_MS)
     }
   }
 }

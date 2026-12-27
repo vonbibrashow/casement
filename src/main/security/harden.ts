@@ -39,7 +39,7 @@ export function hardenSession(partition: string): void {
   hardened.add(partition)
   const ses: Session = session.fromPartition(partition)
 
-  installSearch(ses)
+  installSearch(ses, partition)
 
   // --- search page protection and tracker blocking ---
   // One listener for both, as a session holds only one. <all_urls> leaves out casement:.

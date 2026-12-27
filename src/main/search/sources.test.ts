@@ -276,7 +276,7 @@ describe('failures', () => {
     expect(aborted?.aborted).toBe(true)
     const outcome = await search
     expect(outcome.lists).toHaveLength(1)
-    expect(outcome.notes).toEqual(['Hacker News did not respond. Showing everything else.'])
+    expect(outcome.notes).toEqual(['Hacker News did not respond.'])
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -285,7 +285,11 @@ describe('failures', () => {
     const { sources } = setup(() => stalled)
     const search = sources.search('bread', HN)
     await vi.advanceTimersByTimeAsync(3000)
-    expect(await search).toEqual({ lists: [], notes: ['Hacker News did not respond.'] })
+    expect(await search).toEqual({
+      asked: 1,
+      lists: [],
+      notes: ['Hacker News did not respond.']
+    })
   })
 
   it('leaves no timer behind after a prompt reply', async () => {
@@ -306,33 +310,51 @@ describe('failures', () => {
     const { sources } = setup(only('hn', handler))
     const outcome = await sources.search('bread', BOTH)
     expect(outcome.lists).toHaveLength(1)
-    expect(outcome.notes).toEqual(['Hacker News did not respond. Showing everything else.'])
+    expect(outcome.notes).toEqual(['Hacker News did not respond.'])
 
     const se = await setup(only('se', handler)).sources.search('bread', BOTH)
     expect(se.lists).toHaveLength(1)
-    expect(se.notes).toEqual(['Stack Exchange did not respond. Showing everything else.'])
+    expect(se.notes).toEqual(['Stack Exchange did not respond.'])
   })
 
-  it('does not promise other results when there are none', async () => {
+  it('says how many were asked when none answers', async () => {
     const { sources } = setup(() => reply({}, 500))
     expect(await sources.search('bread', BOTH)).toEqual({
+      asked: 2,
       lists: [],
       notes: ['Hacker News did not respond.', 'Stack Exchange did not respond.']
     })
   })
 
-  it('notes several Stack Exchange failures once', async () => {
-    const sites = { hackerNews: false, stackExchangeSites: ['cooking', 'diy', 'gardening'] }
-    const some = setup((url) =>
-      url.searchParams.get('site') === 'cooking' ? usual(url, new AbortController().signal) : reply({}, 500)
+  it('names the Stack Exchange sites that fail when another answers', async () => {
+    const { sources } = setup((url, signal) =>
+      url.searchParams.get('site') === 'diy' ? usual(url, signal) : reply({}, 500)
     )
-    expect((await some.sources.search('bread', sites)).notes).toEqual([
-      'Stack Exchange did not respond. Showing everything else.'
-    ])
-    const all = setup(() => reply({}, 500))
-    expect((await all.sources.search('bread', sites)).notes).toEqual([
-      'Stack Exchange did not respond.'
-    ])
+    const sites = { hackerNews: true, stackExchangeSites: ['cooking', 'diy', 'gardening'] }
+    expect(await sources.search('bread', sites)).toMatchObject({
+      asked: 4,
+      notes: [
+        'Hacker News did not respond.',
+        'Stack Exchange (cooking) did not respond.',
+        'Stack Exchange (gardening) did not respond.'
+      ]
+    })
+  })
+
+  it('notes Stack Exchange once when none of its sites answers', async () => {
+    const { sources } = setup(only('se', () => reply({}, 500)))
+    const sites = { hackerNews: true, stackExchangeSites: ['cooking', 'diy', 'gardening'] }
+    expect((await sources.search('bread', sites)).notes).toEqual(['Stack Exchange did not respond.'])
+  })
+
+  it('asks nothing when every source is off', async () => {
+    const { sources, fake } = setup()
+    expect(await sources.search('bread', { hackerNews: false, stackExchangeSites: [] })).toEqual({
+      asked: 0,
+      lists: [],
+      notes: []
+    })
+    expect(fake).not.toHaveBeenCalled()
   })
 
   it('names an unknown site, and asks about it again next time', async () => {
@@ -370,7 +392,7 @@ describe('daily limit and pauses', () => {
       hackerNews: false,
       stackExchangeSites: ['cooking', 'diy']
     })
-    expect(skipped).toEqual({ lists: [], notes: [LIMIT] })
+    expect(skipped).toEqual({ asked: 2, lists: [], notes: [LIMIT] })
     expect(fake).toHaveBeenCalledTimes(1)
 
     expect((await sources.search('bread', SE)).lists).toEqual(last.lists)
@@ -431,7 +453,7 @@ describe('daily limit and pauses', () => {
     expect((await sources.search('bread', SE)).notes).toEqual([])
 
     clock.now += 9999
-    expect(await sources.search('rye', SE)).toEqual({ lists: [], notes: [PAUSE] })
+    expect(await sources.search('rye', SE)).toEqual({ asked: 1, lists: [], notes: [PAUSE] })
     expect((await sources.search('bread', SE)).lists).toHaveLength(1)
     expect(fake).toHaveBeenCalledTimes(1)
 
@@ -512,7 +534,7 @@ describe('memory', () => {
 
   it('asks nothing for an empty search', async () => {
     const { sources, fake } = setup()
-    expect(await sources.search('   ', BOTH)).toEqual({ lists: [], notes: [] })
+    expect(await sources.search('   ', BOTH)).toEqual({ asked: 0, lists: [], notes: [] })
     expect(fake).not.toHaveBeenCalled()
   })
 })

@@ -109,7 +109,7 @@ export class Tab {
     // External protocol handlers can launch other applications, so a page must
     // never be able to trigger one unprompted.
     const mayOpen = (url: string): boolean =>
-      this.searchGuard.allowNavigate(wc.getURL(), url) && (isSearchPage(url) || isPageNavigationAllowed(url))
+      this.searchGuard.allowNavigate(this.committedUrl(), url) && (isSearchPage(url) || isPageNavigationAllowed(url))
     wc.on('will-navigate', (event, url) => {
       if (!mayOpen(url)) event.preventDefault()
     })
@@ -137,6 +137,19 @@ export class Tab {
       this.fallback = null
       void wc.loadURL(httpUrl).catch(() => {})
     })
+  }
+
+  /**
+   * The address of the page now in the tab. Not getURL(), which does not promise to leave out
+   * an address still being loaded, while the old page can still act.
+   */
+  private committedUrl(): string {
+    try {
+      return this.view.webContents.mainFrame.url
+    } catch {
+      // The frame is gone, as after a crash, and so is any page with a claim to be the search page.
+      return ''
+    }
   }
 
   /** Remembers an https address we chose, so a connection failure can fall back. */

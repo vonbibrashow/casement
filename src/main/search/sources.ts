@@ -10,9 +10,14 @@ export interface SourceChoice {
 }
 
 export interface SourceOutcome {
+  /** How many requests the choice called for. One list comes back for each that was answered. */
+  asked: number
   lists: SourceResult[][]
   notes: string[]
 }
+
+/** How the note about a silent source ends. */
+export const NO_REPLY = ' did not respond.'
 
 const TIME_LIMIT_MS = 3000
 const REMEMBERED = 100
@@ -138,7 +143,7 @@ export class Sources {
 
   async search(query: string, choice: SourceChoice): Promise<SourceOutcome> {
     const words = query.trim()
-    if (!words) return { lists: [], notes: [] }
+    if (!words) return { asked: 0, lists: [], notes: [] }
     const key = words.toLowerCase()
 
     const jobs: { source: SourceName; site?: string; list: Promise<SourceResult[]> }[] = []
@@ -155,7 +160,10 @@ export class Sources {
     const lists = settled.flatMap((outcome) =>
       outcome.status === 'fulfilled' ? [outcome.value] : []
     )
-    const rest = lists.length ? ' Showing everything else.' : ''
+    // One silent site is not all of Stack Exchange, so it is named when another answered.
+    const siteAnswered = settled.some(
+      (outcome, i) => outcome.status === 'fulfilled' && jobs[i].site !== undefined
+    )
     const notes = settled.flatMap((outcome, i) => {
       if (outcome.status === 'fulfilled') return []
       const { source, site } = jobs[i]
@@ -163,9 +171,9 @@ export class Sources {
       if (reason === 'limit') return ["Stack Exchange's daily limit is used up. Try again tomorrow."]
       if (reason === 'pause') return ['Stack Exchange asked for a short pause. Try again in a moment.']
       if (reason === 'unknown-site') return [`Stack Exchange has no site called "${site}".`]
-      return [`${source} did not respond.${rest}`]
+      return [`${site && siteAnswered ? `${source} (${site})` : source}${NO_REPLY}`]
     })
-    return { lists, notes: [...new Set(notes)] }
+    return { asked: jobs.length, lists, notes: [...new Set(notes)] }
   }
 
   private remember(key: string, ask: () => Promise<SourceResult[]>): Promise<SourceResult[]> {
