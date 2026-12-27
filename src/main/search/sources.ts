@@ -49,7 +49,9 @@ const snippet = (html: unknown): string =>
 
 /** What both sources say about when something was posted and how many replied. */
 function activity(verb: string, seconds: unknown, count: unknown, noun: string) {
-  const date = typeof seconds === 'number' ? seconds * 1000 : null
+  // A number too far from 1970 is not a date, and would print as "NaN".
+  const ms = typeof seconds === 'number' ? new Date(seconds * 1000).getTime() : NaN
+  const date = Number.isNaN(ms) ? null : ms
   const replies = typeof count === 'number' && count > 0 ? count : 0
   const facts: string[] = []
   if (date !== null) facts.push(`${verb} ${new Date(date).getUTCFullYear()}`)
@@ -122,8 +124,9 @@ async function getJson(fetch: FetchLike, url: string): Promise<{ ok: boolean; bo
 }
 
 export class Sources {
-  /** Promises, so that a search already on its way is not sent again. */
-  private readonly memory = new Map<string, Promise<SourceResult[]>>()
+  private readonly memory = new Map<string, SourceResult[]>()
+  /** Kept apart, so that a request which may yet fail costs no remembered reply. */
+  private readonly underWay = new Map<string, Promise<SourceResult[]>>()
   // Stack Exchange counts requests by network address, so these cover all its sites.
   private usedUpUntil = 0
   private pausedUntil = 0
@@ -167,15 +170,19 @@ export class Sources {
 
   private remember(key: string, ask: () => Promise<SourceResult[]>): Promise<SourceResult[]> {
     const known = this.memory.get(key)
-    if (known) return known
-    const list = ask()
-    this.memory.set(key, list)
-    // A Map lists its keys oldest first.
-    if (this.memory.size > REMEMBERED) this.memory.delete(this.memory.keys().next().value!)
-    list.catch(() => {
-      if (this.memory.get(key) === list) this.memory.delete(key)
-    })
-    return list
+    if (known) return Promise.resolve(known)
+    const sent = this.underWay.get(key)
+    if (sent) return sent
+    const request = ask()
+      .then((list) => {
+        this.memory.set(key, list)
+        // A Map lists its keys oldest first.
+        if (this.memory.size > REMEMBERED) this.memory.delete(this.memory.keys().next().value!)
+        return list
+      })
+      .finally(() => this.underWay.delete(key))
+    this.underWay.set(key, request)
+    return request
   }
 
   private async hackerNews(query: string): Promise<SourceResult[]> {
@@ -211,9 +218,12 @@ export class Sources {
       this.pausedUntil = Math.max(this.pausedUntil, this.now() + body.backoff * 1000)
     }
 
-    if (throttled) throw new Refusal('limit')
     if (string(body.error_message).startsWith('No site found')) throw new Refusal('unknown-site')
-    if (!ok) throw new Error('request refused')
+    if (throttled || (!ok && body.quota_remaining === 0)) throw new Refusal('limit')
+    if (!ok) {
+      if (typeof body.backoff === 'number') throw new Refusal('pause')
+      throw new Error('request refused')
+    }
     return results(body.items, question)
   }
 }

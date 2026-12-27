@@ -115,6 +115,12 @@ describe('Hacker News', () => {
     expect(result.facts).toEqual(['Shared 2024', '1 comment'])
   })
 
+  it('leaves out a date that is not valid', async () => {
+    const result = await first({ created_at_i: 1e20 })
+    expect(result.date).toBeNull()
+    expect(result.facts).toEqual(['83 comments'])
+  })
+
   it('keeps markup written in a title as text', async () => {
     const result = await first({ title: 'What <script> and &amp; mean' })
     expect(result.title).toBe('What <script> and &amp; mean')
@@ -187,6 +193,12 @@ describe('Stack Exchange', () => {
       },
       siteLimit: 5
     })
+  })
+
+  it('leaves out a date that is not valid', async () => {
+    const result = await first({ creation_date: 1e20 })
+    expect(result.date).toBeNull()
+    expect(result.facts).toEqual(['2 answers'])
   })
 
   it('unescapes the title and author once', async () => {
@@ -380,6 +392,40 @@ describe('daily limit and pauses', () => {
     expect(fake).toHaveBeenCalledTimes(3)
   })
 
+  const refused =
+    (extra: object): Handler =>
+    () =>
+      reply({ error_id: 502, error_name: 'temporarily_unavailable', ...extra }, 400)
+
+  const held: [string, object, string][] = [
+    ['a spent allowance', { quota_remaining: 0 }, LIMIT],
+    ['a backoff', { backoff: 10 }, PAUSE],
+    ['both', { quota_remaining: 0, backoff: 10 }, LIMIT]
+  ]
+
+  it.each(held)('says why at once when a refusal reports %s', async (_name, extra, note) => {
+    const { sources, fake } = setup(refused(extra))
+    expect((await sources.search('bread', SE)).notes).toEqual([note])
+    expect((await sources.search('rye', SE)).notes).toEqual([note])
+    expect(fake).toHaveBeenCalledTimes(1)
+  })
+
+  it('still names an unknown site when the refusal also asks for a pause', async () => {
+    const { sources } = setup(() =>
+      reply(
+        {
+          error_name: 'bad_parameter',
+          error_message: 'No site found for name `cooking`',
+          backoff: 10
+        },
+        400
+      )
+    )
+    expect((await sources.search('bread', SE)).notes).toEqual([
+      'Stack Exchange has no site called "cooking".'
+    ])
+  })
+
   it('pauses for as long as it is asked to', async () => {
     const { sources, fake, clock } = setup(() => reply({ items: [question()], backoff: 10 }))
     expect((await sources.search('bread', SE)).notes).toEqual([])
@@ -438,6 +484,30 @@ describe('memory', () => {
     expect(fake).toHaveBeenCalledTimes(101)
     await sources.search('q0', HN)
     expect(fake).toHaveBeenCalledTimes(102)
+  })
+
+  it('loses no remembered reply to requests that fail', async () => {
+    let handler = usual
+    const { sources, fake } = setup((url, signal) => handler(url, signal))
+    for (let i = 0; i < 100; i++) await sources.search(`q${i}`, HN)
+
+    handler = () => reply({}, 500)
+    await sources.search('broken', HN)
+    await sources.search('broken too', HN)
+    handler = () => refusal('throttle_violation', 'too many requests')
+    await sources.search('refused', SE)
+    await sources.search('skipped', SE)
+    expect(fake).toHaveBeenCalledTimes(103)
+
+    await sources.search('q0', HN)
+    expect(fake).toHaveBeenCalledTimes(103)
+
+    handler = usual
+    await sources.search('q100', HN)
+    await sources.search('q1', HN)
+    expect(fake).toHaveBeenCalledTimes(104)
+    await sources.search('q0', HN)
+    expect(fake).toHaveBeenCalledTimes(105)
   })
 
   it('asks nothing for an empty search', async () => {
