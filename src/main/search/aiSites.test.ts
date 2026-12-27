@@ -156,17 +156,26 @@ describe('the refresh', () => {
     await expect(stat(file)).rejects.toThrow()
   })
 
-  it('gives up on a reply that stalls', async () => {
+  it.each<[string, FetchLike]>([
+    ['never starts', () => new Promise(() => {})],
+    [
+      'starts and then stalls',
+      async () =>
+        new Response(
+          new ReadableStream({ start: (body) => body.enqueue(new TextEncoder().encode(SHIPPED)) })
+        )
+    ]
+  ])('gives up on a reply that %s, and tries again a day later', async (_what, reply) => {
     vi.useFakeTimers()
     try {
-      let signal: AbortSignal | undefined
-      const { aiSites } = setup((_url, init) => {
-        signal = init.signal
-        return new Promise(() => {})
-      })
+      const { aiSites, fetch } = setup(reply)
       aiSites()
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(signal?.aborted).toBe(true)
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+
+      now += DAY_MS
+      aiSites()
+      expect(fetch).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }

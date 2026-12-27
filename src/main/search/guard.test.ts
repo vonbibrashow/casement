@@ -40,9 +40,9 @@ describe('SearchGuard', () => {
     expect(guard.allowRedirect(PAGE)).toBe(false)
   })
 
-  it('refuses a redirect to a search after the app loads an address', () => {
+  it('refuses a redirect to a search once another navigation has started', () => {
     guard.allowNavigate(PAGE, PAGE)
-    guard.appNavigation()
+    guard.navigationStarted()
 
     expect(guard.allowRedirect(PAGE)).toBe(false)
   })

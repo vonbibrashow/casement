@@ -18,8 +18,11 @@ export class SearchGuard {
   /** Whether the navigation under way goes from one results page to another. */
   private internal = false
 
-  /** The app itself loads an address: only that address was asked for, not where it redirects. */
-  appNavigation(): void {
+  /**
+   * Any navigation begins, whether the app, the page or the user going back started it.
+   * It may not redirect to a search unless allowNavigate, which comes after, says so.
+   */
+  navigationStarted(): void {
     this.internal = false
   }
 

@@ -55,12 +55,22 @@ async function readLimited(response: Response): Promise<string> {
 
 async function download(fetch: FetchLike): Promise<string> {
   const controller = new AbortController()
-  // A reply that stalls would otherwise hold up every later refresh.
-  const timer = setTimeout(() => controller.abort(), TIME_LIMIT_MS)
-  try {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // A reply that stalls would otherwise hold up every later refresh. Not left to the
+  // abort alone, which a reply already under way need not answer.
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('timed out'))
+    }, TIME_LIMIT_MS)
+  })
+  const read = async () => {
     const response = await fetch(LIST_URL, { signal: controller.signal })
     if (!response.ok) throw new Error('request refused')
-    return await readLimited(response)
+    return readLimited(response)
+  }
+  try {
+    return await Promise.race([read(), tooLate])
   } finally {
     clearTimeout(timer)
   }

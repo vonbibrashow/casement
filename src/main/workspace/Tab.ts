@@ -121,7 +121,7 @@ export class Tab {
     // forward reports no will-navigate, so an old permission must end here, which
     // comes before will-navigate.
     wc.on('did-start-navigation', (event) => {
-      if (event.isMainFrame && !event.isSameDocument) this.searchGuard.appNavigation()
+      if (event.isMainFrame && !event.isSameDocument) this.searchGuard.navigationStarted()
     })
     wc.on('will-redirect', (event) => {
       const allowed = event.isMainFrame ? this.searchGuard.allowRedirect(event.url) : !isSearchPage(event.url)
@@ -144,7 +144,7 @@ export class Tab {
 
   /** `httpFallback` is the http form of an address typed without a scheme. */
   load(url: string, httpFallback: string | null = null): void {
-    this.searchGuard.appNavigation()
+    this.searchGuard.navigationStarted()
     void this.view.webContents.loadURL(this.applyHttpsUpgrade(url, httpFallback)).catch(() => {})
   }
 
