@@ -165,6 +165,21 @@ describe('boosting and blocking', () => {
     expect(prefs()).toEqual({ boosted: ['one.example'], blocked: ['blog.one.example'] })
   })
 
+  it.each(['boost', 'block'])('%s keeps other entries and lists the site once', async (action) => {
+    const { code, rate, prefs, setPrefs } = setup(['one.example'])
+    const issued = await code()
+    const listed = ['other.example', 'one.example']
+    const before =
+      action === 'boost'
+        ? { boosted: listed, blocked: ['bad.example'] }
+        : { boosted: ['good.example'], blocked: listed }
+    setPrefs(before)
+
+    await rate({ code: issued, action, site: 'one.example' })
+
+    expect(prefs()).toEqual(before)
+  })
+
   it('says once what was blocked, and can undo it', async () => {
     const { code, rate, html, prefs } = setup()
     const blocked = await rate({ code: await code(), action: 'block', site: 'one.example' })
@@ -200,6 +215,30 @@ describe('boosting and blocking', () => {
     const undo = /name="code" value="([0-9a-f]+)"/.exec(after)![1]
     await rate({ code: undo, action: 'clear', site: 'one.example' })
     expect(prefs().blocked).toEqual([])
+  })
+
+  it('drops the notice for a site that is no longer blocked', async () => {
+    const { code, rate, html, setPrefs } = setup()
+    await rate({ code: await code(), action: 'block', site: 'one.example' })
+    setPrefs({ boosted: [], blocked: [] })
+
+    expect(await html()).not.toContain('Blocked one.example.')
+    // Dropped, not held back until the site is blocked again.
+    setPrefs({ boosted: [], blocked: ['one.example'] })
+    expect(await html()).not.toContain('Blocked one.example.')
+  })
+
+  it('keeps only the newest 200 notices', async () => {
+    const { code, rate, html, setPrefs } = setup()
+    const url = (i: number) => `casement://search/?q=bread+${i}`
+    for (let i = 0; i <= 200; i++) {
+      await rate({ code: await code(url(i)), action: 'block', site: 'one.example' })
+      setPrefs({ boosted: [], blocked: [] })
+    }
+    setPrefs({ boosted: [], blocked: ['one.example'] })
+
+    expect(await html(url(0))).not.toContain('Blocked one.example.')
+    expect(await html(url(1))).toContain('Blocked one.example.')
   })
 
   const refused = async (response: Response) => {
@@ -256,6 +295,14 @@ describe('boosting and blocking', () => {
       )
     )
     expect(setPrefs).not.toHaveBeenCalled()
+  })
+
+  it('spends no code on a page with nothing to press', async () => {
+    const { code, html, rate } = setup()
+    const first = await code()
+    for (let i = 0; i < 200; i++) await html('casement://search/?q=unrelated')
+
+    expect((await rate({ code: first, action: 'boost', site: 'one.example' })).status).toBe(303)
   })
 
   it('keeps only the newest 200 codes', async () => {

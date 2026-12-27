@@ -25,11 +25,12 @@ export const PAGE_HEADERS: Record<string, string> = {
 
 // The colours are those of tailwind.config.js, which a page with no build step cannot use.
 const STYLE = `
+:root { color-scheme: dark; }
 body { margin: 0; padding: 16px; background: #141519; color: #e2e8f0;
   font: 15px/1.5 Inter, 'Segoe UI', system-ui, sans-serif; overflow-wrap: anywhere; }
 main { max-width: 720px; margin: 0 auto; }
 a { color: #6d8cff; }
-p { margin: 4px 0; }
+p { margin: 2px 0; }
 input, button { font: inherit; color: inherit; background: #1b1d23;
   border: 1px solid #2e323d; border-radius: 6px; padding: 6px 12px; }
 button { cursor: pointer; }
@@ -37,10 +38,14 @@ a:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid 
 .search { display: flex; gap: 8px; }
 .search input { flex: 1; min-width: 0; }
 article, .notice { background: #1b1d23; border: 1px solid #2e323d; border-radius: 8px;
-  padding: 12px; margin: 12px 0; }
+  padding: 8px 12px; margin: 8px 0; }
 h2 { font-size: 17px; margin: 0; }
-.quiet { font-size: 13px; opacity: 0.75; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* A colour, not opacity, which would fade the links too: 6.6:1 on a card. */
+.quiet { font-size: 13px; color: #9aa3b2; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; }
+.foot p { flex: 1 1 12em; min-width: 0; margin: 0; }
+.actions { display: flex; gap: 6px; margin-left: auto; }
+.actions button { font-size: 13px; min-height: 28px; padding: 2px 10px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 `
 
@@ -58,6 +63,8 @@ ${content}
 
 function card(result: RankedResult, code: string): string {
   const { site, boosted, credit } = result
+  const details = [...result.facts, ...(boosted ? ['You boosted this'] : [])].map(escapeHtml)
+  details.push(`<a href="${escapeHtml(credit.url)}">${escapeHtml(credit.text)}</a>`)
   const boost = boosted
     ? button('clear', 'Remove boost', `Remove boost for ${site}`)
     : button('boost', 'Boost', `Boost ${site}`)
@@ -65,10 +72,10 @@ function card(result: RankedResult, code: string): string {
 <h2><a href="${escapeHtml(result.url)}">${escapeHtml(result.title)}</a></h2>
 <p class="quiet">${escapeHtml(site)}</p>
 ${result.snippet ? `<p>${escapeHtml(result.snippet)}</p>` : ''}
-${result.facts.length ? `<p class="quiet">${result.facts.map(escapeHtml).join(' · ')}</p>` : ''}
-${boosted ? '<p class="quiet">You boosted this</p>' : ''}
-<p class="quiet"><a href="${escapeHtml(credit.url)}">${escapeHtml(credit.text)}</a></p>
+<div class="foot">
+<p class="quiet">${details.join(' · ')}</p>
 ${rateForm(code, site, 'actions', `${boost}\n${button('block', 'Block', `Block ${site}`)}`)}
+</div>
 </article>`
 }
 

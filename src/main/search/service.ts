@@ -14,7 +14,8 @@ export interface SearchDeps {
 }
 
 const QUERY_LENGTH = 300
-const CODES_KEPT = 200
+/** How many codes, and how many pending notices, are held. */
+const KEPT = 200
 const OUT_OF_DATE = 'This page is out of date. Please search again.'
 const ACTIONS = ['boost', 'block', 'clear'] as const
 
@@ -39,6 +40,13 @@ const show = (page: Partial<PageModel>): Response =>
     { headers: PAGE_HEADERS }
   )
 
+function keepNewest<V>(map: Map<string, V>, key: string, value: V): void {
+  // Set anew, a key counts as the newest: a Map lists its keys in the order they were added.
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > KEPT) map.delete(map.keys().next().value!)
+}
+
 /** The preferences after the user presses a button for the site. */
 function rated({ boosted, blocked }: SitePrefs, action: Action, site: string): SitePrefs {
   // An entry for the site or a parent of it would otherwise still apply to the site.
@@ -56,9 +64,7 @@ export function createSearchHandler(deps: SearchDeps): (request: Request) => Pro
 
   function issue(issued: Issued): string {
     const code = randomBytes(16).toString('hex')
-    codes.set(code, issued)
-    // A Map lists its keys oldest first.
-    if (codes.size > CODES_KEPT) codes.delete(codes.keys().next().value!)
+    keepNewest(codes, code, issued)
     return code
   }
 
@@ -66,16 +72,20 @@ export function createSearchHandler(deps: SearchDeps): (request: Request) => Pro
     if (!query) return show({})
     try {
       const { lists, notes } = await deps.sources.search(query, deps.choice())
-      const results = rank(query, lists, deps.prefs(), deps.aiSites())
+      const prefs = deps.prefs()
+      const results = rank(query, lists, prefs, deps.aiSites())
       const sites = new Set(results.map((result) => result.site))
       const blocked = justBlocked.get(query)
       let notice: PageModel['notice'] = null
-      if (blocked !== undefined) {
-        justBlocked.delete(query)
+      justBlocked.delete(query)
+      // Unblocked since, in Settings or another panel, the notice would be untrue.
+      if (blocked !== undefined && matchesSite(blocked, prefs.blocked)) {
         sites.add(blocked)
         notice = { text: `Blocked ${blocked}.`, undoSite: blocked }
       }
-      return show({ query, results, notes, notice, code: issue({ query, sites }) })
+      // A page with nothing to press must not push out the code of one that has.
+      const code = sites.size ? issue({ query, sites }) : ''
+      return show({ query, results, notes, notice, code })
     } catch {
       // Not logged: an error's message can hold the search words.
       return show({ query, notes: [FAILED_NOTE] })
@@ -99,7 +109,7 @@ export function createSearchHandler(deps: SearchDeps): (request: Request) => Pro
     } catch {
       return show({ query, notes: [FAILED_NOTE] })
     }
-    if (action === 'block') justBlocked.set(query, site)
+    if (action === 'block') keepNewest(justBlocked, query, site)
     const location = `casement://search/?${new URLSearchParams({ q: query })}`
     return new Response(null, { status: 303, headers: { location, ...NO_STORE } })
   }

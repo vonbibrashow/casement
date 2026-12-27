@@ -85,6 +85,20 @@ describe('renderPage', () => {
     ])
   })
 
+  it('puts the facts, the boost and the credit on one line, before the buttons', () => {
+    const html = page({ results: [result({ boosted: true })] })
+    const line =
+      'Shared 2019 · 3 comments · You boosted this · <a href="https://news.ycombinator.com/item?id=1">Hacker News</a></p>'
+
+    inOrder(html, [line, '<button name="action"'])
+  })
+
+  it('has no stray separator when a result has no facts', () => {
+    const html = page({ results: [result({ facts: [] })] })
+
+    expect(html).toContain('><a href="https://news.ycombinator.com/item?id=1">Hacker News</a></p>')
+  })
+
   it('offers Boost and Block for the site of each result', () => {
     const html = page()
 
