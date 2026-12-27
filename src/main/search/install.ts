@@ -1,10 +1,10 @@
 import { app, protocol, session, type Session } from 'electron'
 import { join } from 'node:path'
 import shippedList from './ai-blocklist.txt?raw'
+import { getSettings, setSettings } from '../settings'
 import { createAiSites } from './aiSites'
 import { createSearchHandler } from './service'
 import { Sources, type FetchLike } from './sources'
-import type { SitePrefs } from './types'
 
 /** Has no effect once the app is ready, so it must be called before that. */
 export function registerSearchScheme(): void {
@@ -19,16 +19,21 @@ function createHandler(): (request: Request) => Promise<Response> {
   const fetch: FetchLike = (url, init) =>
     outside.fetch(url, { ...init, credentials: 'omit', headers: { 'user-agent': 'Casement' } })
 
-  let prefs: SitePrefs = { boosted: [], blocked: [] }
   return createSearchHandler({
     sources: new Sources(fetch),
-    choice: () => ({
-      hackerNews: true,
-      stackExchangeSites: ['stackoverflow', 'superuser', 'cooking']
-    }),
-    prefs: () => prefs,
-    setPrefs: (next) => {
-      prefs = next
+    choice: () => {
+      const { searchHackerNews, searchStackExchange, stackExchangeSites } = getSettings()
+      return {
+        hackerNews: searchHackerNews,
+        stackExchangeSites: searchStackExchange ? stackExchangeSites : []
+      }
+    },
+    prefs: () => {
+      const { boostedSites, blockedSites } = getSettings()
+      return { boosted: boostedSites, blocked: blockedSites }
+    },
+    setPrefs: ({ boosted, blocked }) => {
+      setSettings({ boostedSites: boosted, blockedSites: blocked })
     },
     aiSites: createAiSites({
       shipped: shippedList,

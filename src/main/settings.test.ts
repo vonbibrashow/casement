@@ -1,0 +1,56 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+const fake = vi.hoisted(() => ({ folder: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => fake.folder } }))
+
+const inProfile = (name: string): string => join(fake.folder, name)
+
+/** The settings module as a new start of the app would load it. */
+async function start(): Promise<typeof import('./settings')> {
+  vi.resetModules()
+  return import('./settings')
+}
+
+beforeEach(() => {
+  fake.folder = mkdtempSync(join(tmpdir(), 'casement-settings-'))
+})
+afterEach(() => rmSync(fake.folder, { recursive: true, force: true }))
+
+it('keeps Casement for a new install once it has a workspace', async () => {
+  expect((await start()).getSettings().searchEngine).toBe('casement')
+  writeFileSync(inProfile('workspace.json'), '{}')
+  const later = await start()
+  expect(later.getSettings()).toMatchObject({ searchEngine: 'casement', newTabUrl: 'casement://search/' })
+  expect(later.searchUrlFor('rye & salt')).toBe('casement://search/?q=rye%20%26%20salt')
+})
+
+it('keeps Google for an existing user who never opened Settings', async () => {
+  writeFileSync(inProfile('workspace.json'), '{}')
+  for (let i = 0; i < 2; i++) {
+    const { getSettings, searchUrlFor } = await start()
+    expect(getSettings()).toMatchObject({ searchEngine: 'google', newTabUrl: 'https://www.google.com' })
+    expect(searchUrlFor('rye')).toBe('https://www.google.com/search?q=rye')
+  }
+})
+
+it('uses Google and leaves the file alone when it holds something else', async () => {
+  writeFileSync(inProfile('settings.json'), '{"searchEngine": "bi')
+  expect((await start()).getSettings().searchEngine).toBe('google')
+  expect(readFileSync(inProfile('settings.json'), 'utf8')).toBe('{"searchEngine": "bi')
+})
+
+it('does not take a file it cannot read for a new install', async () => {
+  mkdirSync(inProfile('settings.json'))
+  expect((await start()).getSettings().searchEngine).toBe('google')
+})
+
+it('cleans and saves what is set', async () => {
+  const { getSettings, setSettings } = await start()
+  setSettings({ blockedSites: ['www.A.com', 'a.com'], maxLiveTabs: 0 })
+  const expected = { blockedSites: ['a.com'], maxLiveTabs: 1 }
+  expect(getSettings()).toMatchObject(expected)
+  expect(JSON.parse(readFileSync(inProfile('settings.json'), 'utf8'))).toMatchObject(expected)
+})

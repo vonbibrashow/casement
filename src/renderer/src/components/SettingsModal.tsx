@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { GatedPermission, PermissionPolicy, SearchEngine, SitePermission, WorkspaceSwitcher } from '@shared/types'
+import { siteName } from '@shared/host'
+import {
+  MAX_STACK_EXCHANGE_SITES,
+  type GatedPermission,
+  type PermissionPolicy,
+  type SearchEngine,
+  type SiteList,
+  type SitePermission,
+  type WorkspaceSwitcher
+} from '@shared/types'
 import { useWorkspace } from '../store/workspaceStore'
 import { panelIds } from '../layout/tree'
 
@@ -78,6 +87,7 @@ function ModalInner(): JSX.Element {
                   onChange={(e) => void update({ searchEngine: e.target.value as SearchEngine })}
                   className="w-56 rounded-md bg-surface-sunken px-2 py-1 text-[11px] text-slate-200 outline-none ring-accent/50 focus:ring-1"
                 >
+                  <option value="casement">Casement (human-first)</option>
                   <option value="google">Google</option>
                   <option value="duckduckgo">DuckDuckGo</option>
                   <option value="bing">Bing</option>
@@ -113,6 +123,40 @@ function ModalInner(): JSX.Element {
               >
                 <Toggle on={settings.autoHideToolbar} onClick={() => void update({ autoHideToolbar: !settings.autoHideToolbar })} />
               </Row>
+            </Section>
+
+            <Section title="Casement search">
+              <Row label="Hacker News" hint="Sends your search words and network address to hn.algolia.com.">
+                <Toggle
+                  label="Hacker News"
+                  on={settings.searchHackerNews}
+                  onClick={() => void update({ searchHackerNews: !settings.searchHackerNews })}
+                />
+              </Row>
+              <Row label="Stack Exchange" hint="Sends your search words and network address to api.stackexchange.com.">
+                <Toggle
+                  label="Stack Exchange"
+                  on={settings.searchStackExchange}
+                  onClick={() => void update({ searchStackExchange: !settings.searchStackExchange })}
+                />
+              </Row>
+              <Row
+                label="Stack Exchange sites"
+                hint="Up to five. Each uses one of about 300 free requests a day."
+              >
+                <Sites list="stackExchangeSites" label="Stack Exchange sites" sites={settings.stackExchangeSites} />
+                <AddStackExchangeSite sites={settings.stackExchangeSites} />
+              </Row>
+              <Row label="Boosted sites" hint="Shown higher, and never hidden by the AI blocklist.">
+                <Sites list="boostedSites" label="Boosted sites" sites={settings.boostedSites} />
+              </Row>
+              <Row label="Blocked sites" hint="Never shown in Casement search.">
+                <Sites list="blockedSites" label="Blocked sites" sites={settings.blockedSites} />
+              </Row>
+              <p className="pb-1 pt-1 text-[11px] leading-relaxed text-slate-500">
+                No cookies or account details are sent. Searches are not added to History, but an open results tab is
+                saved with its workspace.
+              </p>
             </Section>
 
             <Section title="Security &amp; privacy">
@@ -268,6 +312,79 @@ function SitePermissions(): JSX.Element | null {
   )
 }
 
+function Sites({ list, label, sites }: { list: SiteList; label: string; sites: string[] }): JSX.Element {
+  const editSites = useWorkspace((s) => s.editSites)
+  if (sites.length === 0) return <p className="w-56 text-[11px] text-slate-600">None yet</p>
+
+  return (
+    <ul aria-label={label} className="max-h-32 w-56 space-y-0.5 overflow-y-auto">
+      {sites.map((site) => (
+        <li key={site} className="flex items-center gap-2 text-[11px]">
+          <span title={site} className="min-w-0 flex-1 truncate font-mono text-slate-400">
+            {site}
+          </span>
+          <button
+            onClick={() => void editSites(list, (now) => now.filter((other) => other !== site))}
+            aria-label={`Remove ${site} from ${label}`}
+            className="shrink-0 rounded px-1 text-slate-600 hover:bg-surface-raised hover:text-slate-300"
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function AddStackExchangeSite({ sites }: { sites: string[] }): JSX.Element {
+  const editSites = useWorkspace((s) => s.editSites)
+  const [typed, setTyped] = useState('')
+  const [problem, setProblem] = useState('')
+
+  const add = (): void => {
+    const site = siteName(typed)
+    if (!site) return setProblem('Enter a site name, such as cooking.')
+    if (!sites.includes(site)) {
+      if (sites.length >= MAX_STACK_EXCHANGE_SITES) return setProblem('Five is the most. Remove one first.')
+      void editSites('stackExchangeSites', (now) => [...now, site])
+    }
+    setTyped('')
+    setProblem('')
+  }
+
+  return (
+    <form
+      className="mt-1.5 w-56"
+      onSubmit={(e) => {
+        e.preventDefault()
+        add()
+      }}
+    >
+      <div className="flex gap-1.5">
+        <input
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value)
+            setProblem('')
+          }}
+          aria-label="Add a Stack Exchange site"
+          placeholder="e.g. gardening"
+          spellCheck={false}
+          className="min-w-0 flex-1 rounded-md bg-surface-sunken px-2 py-1 text-[11px] text-slate-200 outline-none ring-accent/50 focus:ring-1"
+        />
+        <button className="shrink-0 rounded-md bg-surface-raised px-2.5 py-1 text-xs text-slate-200 hover:bg-surface-border">
+          Add
+        </button>
+      </div>
+      {problem && (
+        <p role="alert" className="mt-1 text-[11px] text-amber-300/80">
+          {problem}
+        </p>
+      )}
+    </form>
+  )
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }): JSX.Element {
   return (
     <div className="border-b border-surface-border last:border-b-0">
@@ -301,11 +418,12 @@ function LinkRow({ label, hint, onClick }: { label: string; hint: string; onClic
   )
 }
 
-function Toggle({ on, onClick }: { on: boolean; onClick: () => void }): JSX.Element {
+function Toggle({ label, on, onClick }: { label?: string; on: boolean; onClick: () => void }): JSX.Element {
   return (
     <button
       role="switch"
       aria-checked={on}
+      aria-label={label}
       onClick={onClick}
       className={`flex h-5 w-9 items-center rounded-full px-0.5 transition ${on ? 'bg-accent' : 'bg-surface-border'}`}
     >

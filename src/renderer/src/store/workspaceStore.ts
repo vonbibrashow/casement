@@ -8,6 +8,7 @@ import {
   type PanelState,
   type PrivacyRules,
   type ShareInfo,
+  type SiteList,
   type TabState,
   type TabUpdate,
   type WorkspaceDoc,
@@ -58,6 +59,8 @@ export function applyPerformanceSettings(s: { sleepAfterMinutes: number; maxLive
 }
 const PERF_TICK_MS = 30_000
 
+let lastSiteEdit: Promise<void> = Promise.resolve()
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 
 const WORKSPACE_ICONS = ['🗂️', '💻', '🔬', '📈', '🎨', '📝', '🌐', '🎧', '🧪', '📚']
@@ -88,7 +91,7 @@ interface WorkspaceStore {
   openAbout(): void
   closeAbout(): void
   settingsOpen: boolean
-  openSettings(): void
+  openSettings(): Promise<void>
   closeSettings(): void
   historyOpen: boolean
   openHistory(): void
@@ -97,6 +100,8 @@ interface WorkspaceStore {
   /** User preferences, loaded from main at startup. */
   settings: AppSettings | null
   updateSettings(next: Partial<AppSettings>): Promise<void>
+  /** Change one list of sites as it is now, not as this window last saw it. */
+  editSites(list: SiteList, change: (sites: string[]) => string[]): Promise<void>
 
   /** Real state of the autosave, so the indicator can report a failure. */
   saveState: 'idle' | 'saving' | 'saved' | 'error'
@@ -347,7 +352,10 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
     closePrivacy: () => set({ privacyOpen: false }),
     openAbout: () => set({ aboutOpen: true }),
     closeAbout: () => set({ aboutOpen: false }),
-    openSettings: () => set({ settingsOpen: true }),
+    async openSettings() {
+      // Boost and Block on the search page change settings in the main process only.
+      set({ settings: await window.workspace.getSettings(), settingsOpen: true })
+    },
     closeSettings: () => set({ settingsOpen: false }),
     openHistory: () => set({ historyOpen: true }),
     closeHistory: () => set({ historyOpen: false }),
@@ -357,6 +365,16 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
       const merged = await window.workspace.setSettings(next)
       applyPerformanceSettings(merged)
       set({ settings: merged })
+    },
+    editSites(list, change) {
+      // One at a time: two quick edits would otherwise start from the same list,
+      // and the second would undo the first.
+      const edit = lastSiteEdit.then(async () => {
+        const current = await window.workspace.getSettings()
+        await get().updateSettings({ [list]: change(current[list]) })
+      })
+      lastSiteEdit = edit.catch(() => {})
+      return edit
     },
 
     shares: [],

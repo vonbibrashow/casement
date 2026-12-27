@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_RULES } from '../../../main/privacy/rules'
-import type { AppState, CleanupReport, TabState, WorkspaceDoc } from '@shared/types'
+import type { AppSettings, AppState, CleanupReport, TabState, WorkspaceDoc } from '@shared/types'
 
 // What the store asked of the main process, in order.
 let calls: string[]
 let saved: AppState[]
 let reports: CleanupReport[]
+// The main process's copy, which it also changes by itself when a site is blocked on a page.
+let inMain: Partial<AppSettings>
 // Re-imported per test: the store keeps its mirror of native views in module memory.
 let useWorkspace: typeof import('./workspaceStore').useWorkspace
 
@@ -48,10 +50,12 @@ beforeEach(async () => {
   calls = []
   saved = []
   reports = []
+  inMain = { sleepAfterMinutes: 5, maxLiveTabs: 16, newTabUrl: 'about:blank', blockedSites: ['a.com'] }
   vi.useFakeTimers()
   vi.stubGlobal('window', {
     workspace: {
-      getSettings: async () => ({ sleepAfterMinutes: 5, maxLiveTabs: 16, newTabUrl: 'about:blank' }),
+      getSettings: async () => ({ ...inMain }),
+      setSettings: async (next: Partial<AppSettings>) => ({ ...Object.assign(inMain, next) }),
       loadApp: async () => ({ version: 3, workspaces: [workspace('a'), workspace('b')], activeWorkspaceId: 'a' }),
       onTabUpdate: () => {},
       onShareUpdate: () => {},
@@ -110,5 +114,32 @@ describe('clearSitesNow', () => {
     const done = await useWorkspace.getState().clearSitesNow({ ...rules, clearHistory: false })
     expect(done).toEqual(report(['forget.test'], 1))
     expect(passesAndCloses()).toEqual(['clearNow'])
+  })
+})
+
+describe('settings changed outside the window', () => {
+  const without = (gone: string) => (sites: string[]) => sites.filter((site) => site !== gone)
+
+  it('are loaded before Settings opens', async () => {
+    inMain.blockedSites = ['a.com', 'b.com']
+    const opening = useWorkspace.getState().openSettings()
+    expect(useWorkspace.getState().settingsOpen).toBe(false)
+    await opening
+    expect(useWorkspace.getState().settingsOpen).toBe(true)
+    expect(useWorkspace.getState().settings!.blockedSites).toEqual(['a.com', 'b.com'])
+  })
+
+  it('survive an edit made from a stale list', async () => {
+    inMain.blockedSites = ['a.com', 'b.com']
+    await useWorkspace.getState().editSites('blockedSites', without('a.com'))
+    expect(inMain.blockedSites).toEqual(['b.com'])
+    expect(useWorkspace.getState().settings!.blockedSites).toEqual(['b.com'])
+  })
+
+  it('do not come back when two sites are removed at once', async () => {
+    inMain.blockedSites = ['a.com', 'b.com', 'c.com']
+    const { editSites } = useWorkspace.getState()
+    await Promise.all([editSites('blockedSites', without('a.com')), editSites('blockedSites', without('b.com'))])
+    expect(inMain.blockedSites).toEqual(['c.com'])
   })
 })

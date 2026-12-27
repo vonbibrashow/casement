@@ -113,7 +113,7 @@ export const DEFAULT_URL = 'https://www.google.com'
 
 // --- settings ----------------------------------------------------------------
 
-export type SearchEngine = 'google' | 'duckduckgo' | 'bing'
+export type SearchEngine = 'casement' | 'google' | 'duckduckgo' | 'bing'
 
 /**
  * Where the workspace switcher lives. `toolbar` drops the side rail entirely
@@ -147,11 +147,24 @@ export interface SitePermission {
   decidedAt: number
 }
 
+/** Each one costs a request per search, out of about 300 free ones a day. */
+export const MAX_STACK_EXCHANGE_SITES = 5
+
 export interface AppSettings {
   /** Page a new tab opens on. */
   newTabUrl: string
   /** Where a non-URL typed into the address bar gets searched. */
   searchEngine: SearchEngine
+  /** Ask Hacker News in Casement search. */
+  searchHackerNews: boolean
+  /** Ask Stack Exchange in Casement search. Off keeps its site list. */
+  searchStackExchange: boolean
+  /** Names as its API takes them, e.g. "cooking". */
+  stackExchangeSites: string[]
+  /** Sites Casement search shows higher, even when on the AI blocklist. */
+  boostedSites: string[]
+  /** Sites Casement search never shows. */
+  blockedSites: string[]
   /** Collapse each panel's tabs + address bar until the top edge is hovered. */
   autoHideChrome: boolean
   /** Collapse the workspace toolbar until the window's top edge is hovered. */
@@ -183,6 +196,9 @@ export interface AppSettings {
   /** Cap on simultaneously loaded tabs; the least-recently-used sleep first. */
   maxLiveTabs: number
 }
+
+/** The settings that are lists of sites. */
+export type SiteList = 'stackExchangeSites' | 'boostedSites' | 'blockedSites'
 
 // --- browsing history --------------------------------------------------------
 

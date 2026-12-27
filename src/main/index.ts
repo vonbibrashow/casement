@@ -4,6 +4,7 @@ import { WorkspaceManager } from './workspace/WorkspaceManager'
 import { loadWindowState, trackWindowState } from './windowState'
 import { loadRules, runCleanup } from './privacy/cleaner'
 import { migrateUserData } from './migrate'
+import { getSettings } from './settings'
 import { initUpdater, scheduleBackgroundCheck } from './updater'
 import { flushHistory, pruneExpired } from './history'
 import { pendingWrites } from './atomicWrite'
@@ -58,6 +59,8 @@ app.whenReady().then(() => {
   // Must run before any session or saved state is touched.
   const migratedFrom = migrateUserData()
   if (migratedFrom) console.log(`[casement] migrated profile from "${migratedFrom}"`)
+  // Before a window can save a workspace: having none is what marks a new install.
+  getSettings()
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
