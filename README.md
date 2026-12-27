@@ -59,13 +59,54 @@ Persistence is versioned (v1 → v2 → v3) with automatic migration on load.
 ### Settings
 
 `Ctrl ,` or **Settings…** in the palette. New tab page, search engine
-(Google / DuckDuckGo / Bing), history recording and retention, and the
+(Casement / Google / DuckDuckGo / Bing), history recording and retention, and the
 performance tuning that used to be hardcoded — how long a background tab idles
 before sleeping, and how many tabs stay loaded at once. The workspace switcher can live in the left rail or be folded into the top bar, and the rail auto-hides too. Both the panel chrome
 and the workspace bar can auto-hide, collapsing to a thin strip you hover to
 bring back — and right-clicking any bar (collapsed or not) offers "Keep this bar visible", which exempts that one bar from auto-hiding. Changes apply live, no
 restart. Forget-on-exit, plugins and licences keep their own screens and are
 linked from here.
+
+### Casement search
+
+A results page built into Casement, at `casement://search/`. New installs start
+with it. If you already used Casement, your search engine stays as it was.
+
+To turn it on or off, choose **Search engine** in Settings: *Casement
+(human-first)* or another engine.
+
+It has two sources: Hacker News (`hn.algolia.com`) and Stack Exchange
+(`api.stackexchange.com`, on Stack Overflow, Super User and Seasoned Advice
+unless you pick others, up to five sites). This is not a search of the whole web;
+each results page also has a **Search Google instead** link. Each source can be
+switched off under Settings → Casement search.
+
+A source receives your search words and your network address. No cookies or
+account details are sent.
+
+**How results are ordered.** A result ranks higher the more of your search's
+main words are in its title and text, and the higher its source placed it.
+Stories and questions posted before ChatGPT's release (30 November 2022), and
+those with replies, get a small lift. Results with fewer than half of the main words are dropped. One page
+shows at most five results from one Stack Exchange site or from Hacker News's
+own posts, and two from any other site.
+
+Sites on the [HUGE AI Blocklist](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist)
+by laylavish (CC0) are hidden. A copy comes with the app, and a newer one is
+fetched from GitHub about once a week, when you search. Casement does not judge
+whether a page was written by AI; a site that is not on the list can still appear.
+
+**Boost** on a result ranks its site higher and keeps it from being hidden by the
+blocklist. **Block** hides the site. Both can be undone in Settings, and both are
+kept by forget-on-exit.
+
+**Daily allowance.** Stack Exchange allows about 300 free requests a day per
+network address. A new search uses one for each site, so about 100 searches with
+the three default sites. After that the page says the limit is used up, and
+Hacker News still works.
+
+Searches are not added to History. An open results tab is saved with its
+workspace, search words included, and restoring it runs the search again.
 
 ### History
 
@@ -96,10 +137,10 @@ Settings → Security & privacy.
   always block instead of asking. USB, serial and HID access is always denied.
   Electron grants most permission requests unless a handler says otherwise, so
   without this a page could reach your camera silently.
-- **Navigation is scheme-limited** — a page can only send itself to `http`,
-  `https` or `about`. It cannot open `file://` to read local disk, run
-  `javascript:` against the current document, or hand off to an external
-  protocol that launches another application. Typing such a URL yourself still
+- **Navigation is scheme-limited** — a web page can only send itself to `http`,
+  `https` or `about`, and cannot start a Casement search. It cannot open
+  `file://` to read local disk, run `javascript:` against the current document,
+  or hand off to an external protocol that launches another application. Typing such a URL yourself still
   works; the guard is on page-initiated navigation.
 - **Prefer HTTPS** — plain `http://` is retried over `https://`, falling back
   if the site has no secure version. Loopback and private-network addresses are
