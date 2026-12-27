@@ -121,6 +121,8 @@ export function createSearchHandler(deps: SearchDeps): (request: Request) => Pro
       return new Response('Not found', { status: 404, headers: NO_STORE })
     }
     if (isPage && request.method === 'GET') return search(tidy(url.searchParams.get('q') ?? ''))
+    // A tab left on the answer to a pressed button is saved with this address, and restored.
+    if (request.method === 'GET') return show({})
     if (!isPage && request.method === 'POST') return rate(request)
     return new Response('Method not allowed', { status: 405, headers: NO_STORE })
   }

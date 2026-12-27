@@ -4,7 +4,9 @@ const fake = vi.hoisted(() => ({
   contents: null as unknown as import('node:events').EventEmitter,
   loaded: [] as string[],
   noted: [] as string[],
-  httpsUpgrade: true
+  httpsUpgrade: true,
+  url: '',
+  openWindow: null as unknown as (details: { url: string }) => unknown
 }))
 
 vi.mock('electron', async () => {
@@ -12,8 +14,8 @@ vi.mock('electron', async () => {
   class WebContentsView {
     webContents = Object.assign(new EventEmitter(), {
       loadURL: async (url: string) => void fake.loaded.push(url),
-      setWindowOpenHandler: () => {},
-      getURL: () => 'https://example.com/',
+      setWindowOpenHandler: (handler: typeof fake.openWindow) => void (fake.openWindow = handler),
+      getURL: () => fake.url,
       getTitle: () => '',
       navigationHistory: { canGoBack: () => false, canGoForward: () => false }
     })
@@ -26,7 +28,10 @@ vi.mock('electron', async () => {
   return { WebContentsView }
 })
 vi.mock('../history', () => ({ recordVisit: async () => {}, updateTitle: async () => {} }))
-vi.mock('../security/harden', () => ({ hardenSession: () => {}, isPageNavigationAllowed: () => true }))
+vi.mock('../security/harden', async () => ({
+  hardenSession: () => {},
+  isPageNavigationAllowed: (await import('../security/navigation')).isPageNavigationAllowed
+}))
 vi.mock('../settings', () => ({ getSettings: () => ({ httpsUpgrade: fake.httpsUpgrade }) }))
 vi.mock('../privacy/origins', () => ({ noteVisitedOrigin: (url: string) => void fake.noted.push(url) }))
 
@@ -43,6 +48,7 @@ beforeEach(() => {
   fake.loaded = []
   fake.noted = []
   fake.httpsUpgrade = true
+  fake.url = 'https://example.com/'
   tab = new Tab('panel-a', 't', { update: () => {}, shortcut: () => {}, focus: () => {} })
   tab.load('http://example.com/')
 })
@@ -117,5 +123,80 @@ describe('visited origins', () => {
     fake.contents.emit('did-navigate', {}, 'https://page.test/')
     fake.contents.emit('did-frame-navigate', {}, 'https://frame.test/', 200, 'OK', false)
     expect(fake.noted).toEqual(['https://page.test/', 'https://frame.test/'])
+  })
+})
+
+describe('the search page', () => {
+  const SEARCH = 'casement://search/?q=bread'
+  const EVIL = 'https://evil.test/'
+
+  /** Whether the tab lets through an event it could prevent. */
+  const allows = (name: string, url: string, isMainFrame = true): boolean => {
+    const preventDefault = vi.fn()
+    fake.contents.emit(name, { url, isMainFrame, preventDefault }, url)
+    return preventDefault.mock.calls.length === 0
+  }
+  const navigationStarts = (url: string): void => {
+    fake.contents.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
+  }
+  /** What Chromium reports, in its order, when a page opens an address itself. */
+  const pageOpens = (url: string): boolean => {
+    navigationStarts(url)
+    const frame = allows('will-frame-navigate', url)
+    return allows('will-navigate', url) && frame
+  }
+
+  it.each([EVIL, 'about:blank'])('cannot be opened from %s', (from) => {
+    fake.url = from
+    expect(allows('will-navigate', SEARCH)).toBe(false)
+    expect(allows('will-frame-navigate', SEARCH)).toBe(false)
+    expect(allows('will-redirect', SEARCH)).toBe(false)
+  })
+
+  it('can be opened from itself, also through a redirect', () => {
+    fake.url = SEARCH
+    expect(pageOpens('casement://search/rate')).toBe(true)
+    expect(allows('will-redirect', SEARCH)).toBe(true)
+  })
+
+  it('can open its results, which cannot redirect back to a search', () => {
+    fake.url = SEARCH
+    expect(pageOpens(EVIL)).toBe(true)
+    expect(allows('will-redirect', 'https://www.evil.test/')).toBe(true)
+    expect(allows('will-redirect', SEARCH)).toBe(false)
+  })
+
+  it('still cannot open other schemes', () => {
+    fake.url = SEARCH
+    expect(pageOpens('file:///C:/secret.txt')).toBe(false)
+  })
+
+  it('cannot be opened in a frame, whatever page the frame is in', () => {
+    fake.url = SEARCH
+    pageOpens(SEARCH)
+    expect(allows('will-frame-navigate', SEARCH, false)).toBe(false)
+    expect(allows('will-redirect', SEARCH, false)).toBe(false)
+  })
+
+  it.each([EVIL, SEARCH])('cannot be opened by window.open from %s', (from) => {
+    fake.loaded = []
+    fake.url = from
+    expect(fake.openWindow({ url: SEARCH })).toEqual({ action: 'deny' })
+    expect(fake.loaded).toEqual([])
+  })
+
+  it('cannot be reached through a redirect of an address the app loads', () => {
+    fake.url = SEARCH
+    pageOpens(SEARCH)
+    tab.load(EVIL)
+    expect(allows('will-redirect', SEARCH)).toBe(false)
+  })
+
+  it('cannot be reached through a redirect of a page the user goes back to', () => {
+    fake.url = SEARCH
+    pageOpens(SEARCH)
+    // Going back reports no will-navigate, only that a navigation started.
+    navigationStarts(EVIL)
+    expect(allows('will-redirect', SEARCH)).toBe(false)
   })
 })

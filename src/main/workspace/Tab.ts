@@ -4,6 +4,7 @@ import { comboFromCode, resolveCommand, type CommandId } from '@shared/keymap'
 import { recordVisit, updateTitle } from '../history'
 import { noteVisitedOrigin } from '../privacy/origins'
 import { hardenSession, isPageNavigationAllowed } from '../security/harden'
+import { isSearchPage, SearchGuard } from '../search/guard'
 import { getSettings } from '../settings'
 import { shouldFallBack, upgradeToHttps } from './urls'
 
@@ -26,6 +27,7 @@ export class Tab {
   readonly view: WebContentsView
   private bounds: PanelBounds = { x: 0, y: 0, width: 0, height: 0 }
   private visible = false
+  private searchGuard = new SearchGuard()
 
   constructor(panelId: string, id: string, private cb: TabCallbacks) {
     this.panelId = panelId
@@ -106,11 +108,24 @@ export class Tab {
     // Same guard for navigations the page drives itself, including iframes.
     // External protocol handlers can launch other applications, so a page must
     // never be able to trigger one unprompted.
+    const mayOpen = (url: string): boolean =>
+      this.searchGuard.allowNavigate(wc.getURL(), url) && (isSearchPage(url) || isPageNavigationAllowed(url))
     wc.on('will-navigate', (event, url) => {
-      if (!isPageNavigationAllowed(url)) event.preventDefault()
+      if (!mayOpen(url)) event.preventDefault()
     })
     wc.on('will-frame-navigate', (event) => {
-      if (!isPageNavigationAllowed(event.url)) event.preventDefault()
+      const allowed = event.isMainFrame ? mayOpen(event.url) : isPageNavigationAllowed(event.url)
+      if (!allowed) event.preventDefault()
+    })
+    // Permission to redirect to a search lasts for one navigation. Going back or
+    // forward reports no will-navigate, so an old permission must end here, which
+    // comes before will-navigate.
+    wc.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) this.searchGuard.appNavigation()
+    })
+    wc.on('will-redirect', (event) => {
+      const allowed = event.isMainFrame ? this.searchGuard.allowRedirect(event.url) : !isSearchPage(event.url)
+      if (!allowed) event.preventDefault()
     })
 
     // If an https upgrade cannot connect, fall back to the original http URL
@@ -129,6 +144,7 @@ export class Tab {
 
   /** `httpFallback` is the http form of an address typed without a scheme. */
   load(url: string, httpFallback: string | null = null): void {
+    this.searchGuard.appNavigation()
     void this.view.webContents.loadURL(this.applyHttpsUpgrade(url, httpFallback)).catch(() => {})
   }
 

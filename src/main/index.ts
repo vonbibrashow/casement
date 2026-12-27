@@ -8,10 +8,14 @@ import { initUpdater, scheduleBackgroundCheck } from './updater'
 import { flushHistory, pruneExpired } from './history'
 import { pendingWrites } from './atomicWrite'
 import { closeEverything, quitHandler } from './quit'
+import { registerSearchScheme } from './search/install'
 
 // No native menu: our own keymap owns Ctrl+R / Ctrl+W etc. so they act on the
 // active tab/panel instead of reloading or closing the chrome window.
 Menu.setApplicationMenu(null)
+
+// Here, not in whenReady: Chromium only takes new schemes before the app is ready.
+registerSearchScheme()
 
 function createWindow(): void {
   const saved = loadWindowState()

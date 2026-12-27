@@ -1,5 +1,7 @@
 import { session, type Session } from 'electron'
 import type { GatedPermission } from '@shared/types'
+import { isSearchPage } from '../search/guard'
+import { installSearch } from '../search/install'
 import { getSettings } from '../settings'
 import { hostOf, isTracker } from './trackers'
 import { decide, decideSync } from './permissions'
@@ -37,8 +39,13 @@ export function hardenSession(partition: string): void {
   hardened.add(partition)
   const ses: Session = session.fromPartition(partition)
 
-  // --- tracker blocking ---
-  ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+  installSearch(ses)
+
+  // --- search page protection and tracker blocking ---
+  // One listener for both, as a session holds only one. <all_urls> leaves out casement:.
+  ses.webRequest.onBeforeRequest({ urls: ['<all_urls>', 'casement://*/*'] }, (details, callback) => {
+    // Whatever a page embeds or fetches must not start a search. Tab guards whole pages.
+    if (isSearchPage(details.url)) return callback({ cancel: details.resourceType !== 'mainFrame' })
     if (!getSettings().blockTrackers) return callback({})
     // Never block the page the user actually asked for, only its subresources.
     if (details.resourceType === 'mainFrame') return callback({})

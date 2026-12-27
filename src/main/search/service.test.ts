@@ -76,7 +76,13 @@ describe('the search page', () => {
     expect(search).toHaveBeenCalledWith(`${'a'.repeat(299)}🍞`, CHOICE)
   })
 
-  it.each(['casement://search/', 'casement://search/?q=+++', 'casement://search'])(
+  it.each([
+    'casement://search/',
+    'casement://search/?q=+++',
+    'casement://search',
+    // Where a tab left on the answer to a pressed button is restored.
+    'casement://search/rate'
+  ])(
     'asks no source for %s',
     async (url) => {
       const { html, search } = setup()
@@ -105,7 +111,7 @@ describe('the search page', () => {
   it.each([
     ['POST', 'casement://search/'],
     ['PUT', 'casement://search/?q=a'],
-    ['GET', 'casement://search/rate']
+    ['PUT', 'casement://search/rate']
   ])('refuses %s %s', async (method, url) => {
     const { handle, search, setPrefs } = setup()
 
