@@ -71,6 +71,10 @@ const split = (text: string): string[] =>
     .split(/[^\p{L}\p{M}\p{N}+#]+/u)
     .filter(Boolean)
 
+// Searches and texts are both cut here too, or "python" would not be found in "学习python教程".
+const tokens = (text: string): string[] =>
+  split(text).flatMap((word) => word.split(SPACELESS_RUNS).filter(Boolean))
+
 function pairs(run: string): string[] {
   const letters = Array.from(run)
   if (letters.length === 1) return letters
@@ -78,12 +82,7 @@ function pairs(run: string): string[] {
 }
 
 export function mainWords(query: string): string[] {
-  const words = split(query).flatMap((word) =>
-    word
-      .split(SPACELESS_RUNS)
-      .filter(Boolean)
-      .flatMap((part) => (SPACELESS.test(part) ? pairs(part) : [part]))
-  )
+  const words = tokens(query).flatMap((word) => (SPACELESS.test(word) ? pairs(word) : [word]))
   const telling = words.filter((word) => !COMMON.has(word))
   const stems = (telling.length ? telling : words).map((word) =>
     word.length > 3 ? word.replace(/s$/, '') : word
@@ -96,7 +95,7 @@ export function matchShare(words: string[], text: string): number {
   // A search of only punctuation or symbols gives nothing to judge results by.
   if (!words.length) return 1
   const lower = text.toLowerCase()
-  const textWords = split(text)
+  const textWords = tokens(text)
   const found = words.filter((word) => {
     if (SPACELESS.test(word)) return lower.includes(word)
     if (word.length === 1) return textWords.includes(word)

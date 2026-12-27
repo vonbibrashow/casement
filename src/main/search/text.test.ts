@@ -86,6 +86,12 @@ describe('matchShare', () => {
     expect(matchShare(mainWords('猫'), '黒猫の話')).toBe(1)
   })
 
+  it('cuts the text where it cuts the search, beside Chinese, Japanese and Thai', () => {
+    expect(matchShare(mainWords('python'), '学习python教程')).toBe(1)
+    expect(matchShare(mainWords('python 教程'), '学习python教程')).toBe(1)
+    expect(matchShare(mainWords('c'), 'C言語')).toBe(1)
+  })
+
   it('rules nothing out when there are no words to look for', () => {
     expect(matchShare(mainWords('!!!'), 'anything')).toBe(1)
   })

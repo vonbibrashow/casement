@@ -13,6 +13,9 @@ export const TUNING = {
   boosted: 1.5
 }
 
+// "a.com." is the same host as "a.com", and must not slip past a block or a limit.
+const withoutFinalDot = (host: string): string => host.replace(/\.+$/, '')
+
 /** What two links to the same page share; null for anything but a web address. */
 function pageKey(address: string): string | null {
   let url: URL
@@ -28,7 +31,8 @@ function pageKey(address: string): string | null {
     .split('&')
     .filter((part) => part && !part.startsWith('utm_'))
     .join('&')
-  return `${url.host.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}?${query}`
+  const host = withoutFinalDot(url.hostname).replace(/^www\./, '')
+  return `${host}:${url.port}${url.pathname.replace(/\/$/, '')}?${query}`
 }
 
 export function rank(
@@ -45,7 +49,7 @@ export function rank(
     list.slice(0, TUNING.perSource).forEach((source, index) => {
       const key = pageKey(source.url)
       if (key === null) return
-      const site = hostOf(source.url)
+      const site = withoutFinalDot(hostOf(source.url))
       const boosted = matchesSite(site, prefs.boosted)
       if (matchesSite(site, prefs.blocked)) return
       if (!boosted && matchesSite(site, aiSites)) return

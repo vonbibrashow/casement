@@ -122,6 +122,17 @@ describe('rank', () => {
     expect(urls(lists)).toHaveLength(2)
   })
 
+  it('reads a host with a final dot as the same site', () => {
+    const dotted = [[result('https://www.a.com./x')]]
+    expect(sites(dotted)).toEqual(['a.com'])
+    expect(urls(dotted, { ...NONE, blocked: ['a.com'] })).toEqual([])
+    expect(urls(dotted, NONE, new Set(['a.com']))).toEqual([])
+    const pages = ['a.com/1', 'a.com./2', 'a.com/3'].map((path) => result(`https://${path}`))
+    expect(urls([pages])).toHaveLength(2)
+    expect(urls([[result('https://a.com/x')], [result('https://a.com./x')]])).toHaveLength(1)
+    expect(urls([[result('https://a.com:8080/x')], [result('https://a.com.:8080/x')]])).toHaveLength(1)
+  })
+
   it('drops links that are not web addresses', () => {
     const lists = [[result('javascript:alert(1)'), result('file:///c:/secret'), result('not a url')]]
     expect(urls(lists)).toEqual([])
