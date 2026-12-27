@@ -46,6 +46,15 @@ describe('mainWords', () => {
     expect(mainWords('leaks leak gas C++ c#')).toEqual(['leak', 'gas', 'c++', 'c#'])
   })
 
+  it('drops a final apostrophe s, straight or curly', () => {
+    expect(mainWords("what's wrong with my starter")).toEqual(['wrong', 'starter'])
+    expect(mainWords('what’s wrong with Jo’S starter')).toEqual(['wrong', 'jo', 'starter'])
+  })
+
+  it('joins a word across any other apostrophe', () => {
+    expect(mainWords("don't o’brien 'sourdough'")).toEqual(['dont', 'obrien', 'sourdough'])
+  })
+
   it('cuts text written without spaces into pairs', () => {
     expect(mainWords('酵母作り方')).toEqual(['酵母', '母作', '作り', 'り方'])
     expect(mainWords('python入門 猫')).toEqual(['python', '入門', '猫'])
@@ -59,6 +68,12 @@ describe('matchShare', () => {
 
   it('matches word beginnings only', () => {
     expect(matchShare(['art'], 'How to start')).toBe(0)
+  })
+
+  it('reads apostrophes in the text the same way', () => {
+    expect(matchShare(mainWords('dont feed the starter'), "Don't feed a starter’s jar")).toBe(1)
+    expect(matchShare(mainWords("o'brien"), 'O’Brien on bread')).toBe(1)
+    expect(matchShare(['s'], "It's Jo’s loaf")).toBe(0)
   })
 
   it('wants a one-letter word to be the whole word', () => {

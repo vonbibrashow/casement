@@ -58,9 +58,18 @@ const SPACELESS_LETTER = '[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx
 const SPACELESS = new RegExp(SPACELESS_LETTER, 'u')
 const SPACELESS_RUNS = new RegExp(`(${SPACELESS_LETTER}+)`, 'u')
 
+// "what's" is read as "what" and "don't" as "dont", so no stray "s" or "t" is left to match.
+const FINAL_S = /(?<=[\p{L}\p{M}\p{N}])['’]s(?![\p{L}\p{M}\p{N}])/gu
+const INNER_APOSTROPHE = /(?<=[\p{L}\p{M}\p{N}])['’](?=[\p{L}\p{M}\p{N}])/gu
+
 // Marks count as part of a letter: Thai and Hindi vowels would otherwise split words.
 const split = (text: string): string[] =>
-  text.toLowerCase().split(/[^\p{L}\p{M}\p{N}+#]+/u).filter(Boolean)
+  text
+    .toLowerCase()
+    .replace(FINAL_S, '')
+    .replace(INNER_APOSTROPHE, '')
+    .split(/[^\p{L}\p{M}\p{N}+#]+/u)
+    .filter(Boolean)
 
 function pairs(run: string): string[] {
   const letters = Array.from(run)
