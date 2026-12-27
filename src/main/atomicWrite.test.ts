@@ -1,8 +1,9 @@
+import { renameSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { pendingWrites, writeFileAtomic } from './atomicWrite'
+import { pendingWrites, writeFileAtomic, writeFileAtomicSync } from './atomicWrite'
 
 let dir: string
 let target: string
@@ -77,5 +78,31 @@ describe('pendingWrites', () => {
     const failed = expect(writeFileAtomic(target, 'x', fail('EIO'))).rejects.toThrow('EIO')
     await expect(pendingWrites()).resolves.toBeUndefined()
     await failed
+  })
+})
+
+describe('writeFileAtomicSync', () => {
+  const failSync = (code: string) => (): never => {
+    throw Object.assign(new Error(code), { code })
+  }
+
+  it('has replaced the file when it returns', async () => {
+    writeFileAtomicSync(target, 'a longer old text')
+    writeFileAtomicSync(target, 'new')
+    expect(await readFile(target, 'utf8')).toBe('new')
+    expect(await readdir(dir)).toEqual([basename(target)])
+  })
+
+  it('keeps the old file when the write fails', async () => {
+    writeFileAtomicSync(target, 'old')
+    expect(() => writeFileAtomicSync(target, 'new', failSync('EIO'))).toThrow('EIO')
+    expect(await readFile(target, 'utf8')).toBe('old')
+    expect(await readdir(dir)).toEqual([basename(target)])
+  })
+
+  it('retries while the file is locked', async () => {
+    let n = 0
+    writeFileAtomicSync(target, 'x', (a, b) => (++n < 3 ? failSync('EPERM')() : renameSync(a, b)))
+    expect(await readFile(target, 'utf8')).toBe('x')
   })
 })

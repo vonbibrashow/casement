@@ -1,3 +1,4 @@
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open, rename as fsRename, rm } from 'node:fs/promises'
 
 // Writing over a file in place truncates it first, so a crash mid-write leaves
@@ -8,6 +9,8 @@ const RETRIES = 5
 const RETRY_DELAY_MS = 50
 // What Windows reports while a virus scanner or sync client holds the target.
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+const isLocked = (err: unknown): boolean => LOCKED.has((err as NodeJS.ErrnoException).code ?? '')
 
 const queues = new Map<string, Promise<void>>()
 
@@ -36,6 +39,39 @@ export async function pendingWrites(): Promise<void> {
   await Promise.all(queues.values())
 }
 
+/**
+ * Like writeFileAtomic, but on disk when it returns. It does not join that
+ * function's queue, so do not use both for one target.
+ */
+export function writeFileAtomicSync(target: string, data: string, rename = renameSync): void {
+  const temp = `${target}.${process.pid}.tmp`
+  try {
+    const file = openSync(temp, 'w')
+    try {
+      writeFileSync(file, data, 'utf8')
+      fsyncSync(file)
+    } finally {
+      closeSync(file)
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return rename(temp, target)
+      } catch (err) {
+        if (attempt >= RETRIES || !isLocked(err)) throw err
+        // The only way to wait without returning to the caller.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_DELAY_MS)
+      }
+    }
+  } catch (err) {
+    try {
+      rmSync(temp, { force: true })
+    } catch {
+      // A failed cleanup must not hide why the write failed.
+    }
+    throw err
+  }
+}
+
 async function replace(target: string, data: string, rename: typeof fsRename): Promise<void> {
   // Same folder as the target: a rename across volumes would not be atomic.
   const temp = `${target}.${process.pid}.tmp`
@@ -62,7 +98,7 @@ export async function retryWhileLocked<T>(operation: () => Promise<T>): Promise<
     try {
       return await operation()
     } catch (err) {
-      if (attempt >= RETRIES || !LOCKED.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+      if (attempt >= RETRIES || !isLocked(err)) throw err
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
     }
   }

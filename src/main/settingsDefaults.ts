@@ -1,4 +1,4 @@
-import { siteName } from '@shared/host'
+import { siteName, stackExchangeName } from '@shared/host'
 import { DEFAULT_URL, MAX_STACK_EXCHANGE_SITES, type AppSettings } from '@shared/types'
 
 // What the settings are before the user changes any, and which values are allowed.
@@ -87,12 +87,12 @@ export function cleanSettings(next: AppSettings): AppSettings {
 
 const withCleanSites = (settings: AppSettings): AppSettings => ({
   ...settings,
-  stackExchangeSites: cleanSites(settings.stackExchangeSites).slice(0, MAX_STACK_EXCHANGE_SITES),
+  stackExchangeSites: cleanSites(settings.stackExchangeSites, stackExchangeName).slice(0, MAX_STACK_EXCHANGE_SITES),
   boostedSites: cleanSites(settings.boostedSites),
   blockedSites: cleanSites(settings.blockedSites)
 })
 
 // Entries from a file edited by hand need not be text.
-const cleanSites = (sites: unknown[]): string[] => [
-  ...new Set(sites.map((site) => (typeof site === 'string' ? siteName(site) : '')).filter(Boolean))
+const cleanSites = (sites: unknown[], nameOf = siteName): string[] => [
+  ...new Set(sites.map((site) => (typeof site === 'string' ? nameOf(site) : '')).filter(Boolean))
 ]

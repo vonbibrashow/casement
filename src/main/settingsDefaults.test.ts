@@ -90,9 +90,15 @@ describe('cleanSettings', () => {
     expect(clean({ sleepAfterMinutes: 2.6 }).sleepAfterMinutes).toBe(3)
   })
 
-  it.each(['stackExchangeSites', 'boostedSites', 'blockedSites'] as const)('tidies %s', (list) => {
+  it.each(['boostedSites', 'blockedSites'] as const)('tidies %s', (list) => {
     const sites = [' A.com ', 'www.a.com', 'https://www.a.com/x?y#z', 'b.com:80', 'two words', 'a_b.com', '']
-    expect(clean({ [list]: sites })[list]).toEqual(['a.com', 'b.com'])
+    expect(clean({ [list]: sites })[list]).toEqual(['a.com', 'b.com', 'a_b.com'])
+  })
+
+  it('lists a Stack Exchange site once, however it was written', () => {
+    const sites = ['cooking.stackexchange.com', 'Cooking', 'https://cooking.stackexchange.com/x', 'a_b', '']
+    expect(clean({ stackExchangeSites: sites }).stackExchangeSites).toEqual(['cooking'])
+    expect(read({ stackExchangeSites: sites }).stackExchangeSites).toEqual(['cooking'])
   })
 
   it('keeps at most five Stack Exchange sites, counted after tidying', () => {

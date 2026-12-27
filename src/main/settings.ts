@@ -1,7 +1,8 @@
 import { app } from 'electron'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AppSettings, SearchEngine } from '@shared/types'
+import { writeFileAtomicSync } from './atomicWrite'
 import { cleanSettings, initialSettings } from './settingsDefaults'
 
 // User preferences, kept in memory and mirrored to settings.json. Several of
@@ -40,9 +41,11 @@ function write(settings: AppSettings): void {
   try {
     const target = filePath()
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, JSON.stringify(settings, null, 2), 'utf8')
-  } catch {
-    /* best effort — keep the in-memory value regardless */
+    writeFileAtomicSync(target, JSON.stringify(settings, null, 2))
+  } catch (err) {
+    // Best effort: the in-memory value is kept. Only the code is logged, since
+    // the settings name sites the user chose.
+    console.error(`Could not save the settings: ${(err as NodeJS.ErrnoException).code}`)
   }
 }
 

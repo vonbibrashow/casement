@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -53,4 +53,20 @@ it('cleans and saves what is set', async () => {
   const expected = { blockedSites: ['a.com'], maxLiveTabs: 1 }
   expect(getSettings()).toMatchObject(expected)
   expect(JSON.parse(readFileSync(inProfile('settings.json'), 'utf8'))).toMatchObject(expected)
+})
+
+it('keeps a blocked site with an underscore after a restart', async () => {
+  ;(await start()).setSettings({ blockedSites: ['my_blog.example.com'] })
+  expect((await start()).getSettings().blockedSites).toEqual(['my_blog.example.com'])
+})
+
+it('keeps a change it cannot save, and logs no more than the reason', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  mkdirSync(inProfile('settings.json')) // A folder cannot be replaced by a file.
+  const { getSettings, setSettings } = await start()
+  setSettings({ blockedSites: ['private.test'] })
+  expect(getSettings().blockedSites).toEqual(['private.test'])
+  expect(readdirSync(fake.folder)).toEqual(['settings.json'])
+  expect(logged.mock.calls).toEqual([[expect.stringMatching(/^Could not save the settings: E[A-Z]+$/)]])
+  logged.mockRestore()
 })

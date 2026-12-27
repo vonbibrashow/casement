@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { siteName } from '@shared/host'
+import { stackExchangeName } from '@shared/host'
 import {
   MAX_STACK_EXCHANGE_SITES,
   type GatedPermission,
@@ -317,7 +317,7 @@ function Sites({ list, label, sites }: { list: SiteList; label: string; sites: s
   if (sites.length === 0) return <p className="w-56 text-[11px] text-slate-600">None yet</p>
 
   return (
-    <ul aria-label={label} className="max-h-32 w-56 space-y-0.5 overflow-y-auto">
+    <ul aria-label={label} className="max-h-32 w-56 overflow-y-auto">
       {sites.map((site) => (
         <li key={site} className="flex items-center gap-2 text-[11px]">
           <span title={site} className="min-w-0 flex-1 truncate font-mono text-slate-400">
@@ -326,7 +326,7 @@ function Sites({ list, label, sites }: { list: SiteList; label: string; sites: s
           <button
             onClick={() => void editSites(list, (now) => now.filter((other) => other !== site))}
             aria-label={`Remove ${site} from ${label}`}
-            className="shrink-0 rounded px-1 text-slate-600 hover:bg-surface-raised hover:text-slate-300"
+            className="h-6 w-6 shrink-0 rounded text-sm leading-none text-slate-400 hover:bg-surface-raised hover:text-slate-200"
           >
             ×
           </button>
@@ -342,7 +342,7 @@ function AddStackExchangeSite({ sites }: { sites: string[] }): JSX.Element {
   const [problem, setProblem] = useState('')
 
   const add = (): void => {
-    const site = siteName(typed)
+    const site = stackExchangeName(typed)
     if (!site) return setProblem('Enter a site name, such as cooking.')
     if (!sites.includes(site)) {
       if (sites.length >= MAX_STACK_EXCHANGE_SITES) return setProblem('Five is the most. Remove one first.')
