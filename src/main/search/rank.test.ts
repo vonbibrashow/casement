@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest'
+import { rank } from './rank'
+import type { SitePrefs, SourceResult } from './types'
+
+const QUERY = 'sourdough starter'
+const NONE: SitePrefs = { boosted: [], blocked: [] }
+const NO_AI = new Set<string>()
+
+function result(url: string, more: Partial<SourceResult> = {}): SourceResult {
+  return {
+    url,
+    title: 'Sourdough starter',
+    snippet: '',
+    kind: 'link',
+    date: null,
+    facts: [],
+    credit: { text: 'Source', url: 'https://source.example/' },
+    siteLimit: 2,
+    ...more
+  }
+}
+
+/** A list of results, each on its own site, named after the list and the rank. */
+const list = (name: string, length: number): SourceResult[] =>
+  Array.from({ length }, (_, i) => result(`https://${name}${i + 1}.example/`))
+
+const urls = (lists: SourceResult[][], prefs = NONE, ai = NO_AI): string[] =>
+  rank(QUERY, lists, prefs, ai).map((r) => r.url)
+
+const sites = (lists: SourceResult[][], prefs = NONE, ai = NO_AI): string[] =>
+  rank(QUERY, lists, prefs, ai).map((r) => r.site)
+
+describe('rank', () => {
+  it('puts the first of each list before the second of any', () => {
+    expect(sites([list('a', 2), list('b', 2)])).toEqual(['a1.example', 'b1.example', 'a2.example', 'b2.example'])
+  })
+
+  it('takes only the first 20 of each list', () => {
+    expect(urls([list('a', 25)])).toHaveLength(20)
+  })
+
+  it('lifts a boosted result from rank 4 above rank 1, but not from rank 8', () => {
+    expect(sites([list('a', 4)], { ...NONE, boosted: ['a4.example'] })[0]).toBe('a4.example')
+    const far = rank(QUERY, [list('a', 8)], { ...NONE, boosted: ['a8.example'] }, NO_AI)
+    expect(far[0].site).toBe('a1.example')
+    expect(far.find((r) => r.site === 'a8.example')?.boosted).toBe(true)
+    expect(far[0].boosted).toBe(false)
+  })
+
+  it('keeps a full match above a half match that has every multiplier', () => {
+    const half = result('https://half.example/', {
+      title: 'Sourdough bread',
+      kind: 'discussion',
+      date: Date.UTC(2015, 0, 1)
+    })
+    const full = result('https://full.example/')
+    expect(sites([[full, half]], { ...NONE, boosted: ['half.example'] })).toEqual(['full.example', 'half.example'])
+  })
+
+  it('favours a result from before 30 November 2022', () => {
+    const second = (date: number | null): string =>
+      sites([[result('https://first.example/')], [result('https://dated.example/', { date })]])[0]
+    expect(second(Date.UTC(2022, 10, 29))).toBe('dated.example')
+    expect(second(Date.UTC(2022, 10, 30))).toBe('first.example')
+    expect(second(null)).toBe('first.example')
+  })
+
+  it('favours a discussion', () => {
+    const talk = result('https://talk.example/', { kind: 'discussion' })
+    expect(sites([[result('https://first.example/')], [talk]])[0]).toBe('talk.example')
+  })
+
+  it('counts words in the snippet as well as the title', () => {
+    const inSnippet = result('https://a.example/', { title: 'Bread', snippet: 'My sourdough starter' })
+    expect(urls([[inSnippet]])).toHaveLength(1)
+  })
+
+  it('drops a result that matches under half the main words', () => {
+    const off = result('https://off.example/', { title: 'Sourdough' })
+    expect(rank('sourdough starter rising', [[off]], NONE, NO_AI)).toEqual([])
+  })
+
+  it('removes AI-listed sites unless boosted', () => {
+    const lists = [[result('https://blog.ai.example/')]]
+    const ai = new Set(['ai.example'])
+    expect(urls(lists, NONE, ai)).toEqual([])
+    expect(urls(lists, { ...NONE, boosted: ['ai.example'] }, ai)).toHaveLength(1)
+  })
+
+  it('always removes a blocked site', () => {
+    const prefs = { boosted: ['a.example'], blocked: ['a.example'] }
+    expect(urls([[result('https://a.example/')]], prefs)).toEqual([])
+  })
+
+  it('limits results per site, ignoring www', () => {
+    const pages = (siteLimit: 2 | 5): SourceResult[] =>
+      Array.from({ length: 8 }, (_, i) =>
+        result(`https://${i % 2 ? 'www.' : ''}a.example/${i}`, { siteLimit })
+      )
+    expect(urls([pages(2)])).toHaveLength(2)
+    expect(urls([pages(5)])).toHaveLength(5)
+  })
+
+  it('shows one address once, with both scores added', () => {
+    const variants = [
+      'http://www.same.example/page/#part',
+      'https://same.example/page?utm_source=x&utm_medium=y'
+    ]
+    // Alone at rank 2 it would lose to either first place; its two scores together win.
+    const lists = variants.map((url, i) => [result(`https://first${i}.example/`), result(url)])
+    expect(sites(lists)).toEqual(['same.example', 'first0.example', 'first1.example'])
+  })
+
+  it('keeps the copy with the higher score', () => {
+    const lower = result('https://same.example/a', { title: 'Sourdough' })
+    const higher = result('http://same.example/a', { kind: 'discussion' })
+    expect(urls([[lower], [higher]])).toEqual(['http://same.example/a'])
+  })
+
+  it('tells pages apart by their other query parameters', () => {
+    const lists = [[result('https://a.example/item?id=1'), result('https://a.example/item?id=2')]]
+    expect(urls(lists)).toHaveLength(2)
+  })
+
+  it('drops links that are not web addresses', () => {
+    const lists = [[result('javascript:alert(1)'), result('file:///c:/secret'), result('not a url')]]
+    expect(urls(lists)).toEqual([])
+  })
+})

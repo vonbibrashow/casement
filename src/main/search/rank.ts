@@ -1,0 +1,85 @@
+import { hostOf } from '@shared/host'
+import { matchesSite } from './blocklist'
+import { mainWords, matchShare } from './text'
+import type { RankedResult, SitePrefs, SourceResult } from './types'
+
+export const TUNING = {
+  perSource: 20,
+  rankOffset: 10,
+  minMatch: 0.5,
+  beforeAi: Date.UTC(2022, 10, 30), // ChatGPT's release
+  old: 1.2,
+  discussion: 1.1,
+  boosted: 1.5
+}
+
+/** What two links to the same page share; null for anything but a web address. */
+function pageKey(address: string): string | null {
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  // Filtered as text: URLSearchParams would re-encode only the addresses it changed.
+  const query = url.search
+    .slice(1)
+    .split('&')
+    .filter((part) => part && !part.startsWith('utm_'))
+    .join('&')
+  return `${url.host.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}?${query}`
+}
+
+export function rank(
+  query: string,
+  lists: SourceResult[][],
+  prefs: SitePrefs,
+  aiSites: Set<string>
+): RankedResult[] {
+  const words = mainWords(query)
+  // best is the highest score of one copy, score the total over all copies.
+  const pages = new Map<string, { result: RankedResult; best: number; score: number }>()
+
+  for (const list of lists) {
+    list.slice(0, TUNING.perSource).forEach((source, index) => {
+      const key = pageKey(source.url)
+      if (key === null) return
+      const site = hostOf(source.url)
+      const boosted = matchesSite(site, prefs.boosted)
+      if (matchesSite(site, prefs.blocked)) return
+      if (!boosted && matchesSite(site, aiSites)) return
+      const share = matchShare(words, `${source.title} ${source.snippet}`)
+      if (share < TUNING.minMatch) return
+
+      let score = share / (TUNING.rankOffset + index + 1)
+      if (source.date !== null && source.date < TUNING.beforeAi) score *= TUNING.old
+      if (source.kind === 'discussion') score *= TUNING.discussion
+      if (boosted) score *= TUNING.boosted
+
+      const result = { ...source, site, boosted }
+      const page = pages.get(key)
+      if (!page) {
+        pages.set(key, { result, best: score, score })
+        return
+      }
+      page.score += score
+      if (score > page.best) {
+        page.best = score
+        page.result = result
+      }
+    })
+  }
+
+  // The sort is stable, so equal scores stay in the order the lists were given.
+  const perSite = new Map<string, number>()
+  return [...pages.values()]
+    .sort((a, b) => b.score - a.score)
+    .map((page) => page.result)
+    .filter((result) => {
+      const shown = perSite.get(result.site) ?? 0
+      if (shown >= result.siteLimit) return false
+      perSite.set(result.site, shown + 1)
+      return true
+    })
+}
