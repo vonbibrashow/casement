@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest'
+import { FAILED_NOTE, PAGE_HEADERS, renderPage, type PageModel } from './page'
+import type { RankedResult } from './types'
+
+const result = (over: Partial<RankedResult> = {}): RankedResult => ({
+  url: 'https://example.com/bread',
+  title: 'Why bread rises',
+  snippet: 'Yeast makes gas.',
+  kind: 'link',
+  date: null,
+  facts: ['Shared 2019', '3 comments'],
+  credit: { text: 'Hacker News', url: 'https://news.ycombinator.com/item?id=1' },
+  siteLimit: 2,
+  site: 'example.com',
+  boosted: false,
+  ...over
+})
+
+const page = (over: Partial<PageModel> = {}): string =>
+  renderPage({ query: 'bread', results: [result()], notes: [], code: 'c0de', notice: null, ...over })
+
+/** Where each piece first appears, so tests can say what comes before what. */
+const positions = (html: string, pieces: string[]): number[] =>
+  pieces.map((piece) => {
+    const at = html.indexOf(piece)
+    expect(at, piece).toBeGreaterThanOrEqual(0)
+    return at
+  })
+
+const inOrder = (html: string, pieces: string[]): void => {
+  const found = positions(html, pieces)
+  expect(found).toEqual([...found].sort((a, b) => a - b))
+}
+
+const HOSTILE = `<script>"'&`
+const ESCAPED = '&lt;script&gt;&quot;&#39;&amp;'
+
+describe('renderPage', () => {
+  it('escapes everything that came from outside', () => {
+    const html = page({
+      query: `q ${HOSTILE}`,
+      results: [
+        result({
+          title: `t ${HOSTILE}`,
+          snippet: `s ${HOSTILE}`,
+          facts: [`f ${HOSTILE}`],
+          credit: { text: `c ${HOSTILE}`, url: `https://example.com/?${HOSTILE}` },
+          url: `https://example.com/?${HOSTILE}`,
+          site: `h ${HOSTILE}`
+        })
+      ],
+      notes: [`n ${HOSTILE}`],
+      code: `k ${HOSTILE}`,
+      notice: { text: `b ${HOSTILE}`, undoSite: `u ${HOSTILE}` }
+    })
+
+    for (const mark of ['q', 't', 's', 'f', 'c', 'h', 'n', 'k', 'b', 'u']) {
+      expect(html).toContain(`${mark} ${ESCAPED}`)
+    }
+    expect(html).toContain(`href="https://example.com/?${ESCAPED}"`)
+    expect(html).not.toContain('<script')
+  })
+
+  it('escapes an entity once, so it shows as it was written', () => {
+    const html = page({ results: [result({ title: 'Use &amp; here' })] })
+
+    expect(html).toContain('Use &amp;amp; here')
+    expect(html).not.toContain('&amp;amp;amp;')
+  })
+
+  it('shows the parts of a result in order', () => {
+    const html = page({ results: [result({ boosted: true })] })
+
+    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/bread"[^>]*>Why bread rises<\/a>/)
+    inOrder(html, [
+      '>Why bread rises<',
+      '>example.com<',
+      'Yeast makes gas.',
+      'Shared 2019',
+      '3 comments',
+      'You boosted this',
+      '>Hacker News</a>',
+      'value="clear"',
+      'value="block"'
+    ])
+  })
+
+  it('offers Boost and Block for the site of each result', () => {
+    const html = page()
+
+    expect(html).toMatch(/<form method="post" action="casement:\/\/search\/rate"/)
+    expect(html).toContain('name="code" value="c0de"')
+    expect(html).toContain('name="site" value="example.com"')
+    expect(html).toMatch(/value="boost" aria-label="Boost example\.com">Boost</)
+    expect(html).toMatch(/value="block" aria-label="Block example\.com">Block</)
+    expect(html).not.toContain('You boosted this')
+  })
+
+  it('offers to remove the boost of a boosted site', () => {
+    const html = page({ results: [result({ boosted: true })] })
+
+    expect(html).toMatch(/value="clear" aria-label="Remove boost for example\.com">Remove boost</)
+    expect(html).not.toContain('value="boost"')
+  })
+
+  it('links the same search at Google', () => {
+    const html = page({ query: 'a b & "c"' })
+
+    expect(html).toMatch(
+      /href="https:\/\/www\.google\.com\/search\?q=a\+b\+%26\+%22c%22"[^>]*>Search Google instead</
+    )
+  })
+
+  it('does not throw on half of an emoji', () => {
+    expect(() => page({ query: 'bread \ud83c' })).not.toThrow()
+  })
+
+  it('says when there are no results, then offers Google', () => {
+    const html = page({ query: 'x', results: [], notes: ['Hacker News did not respond.'] })
+
+    inOrder(html, ['No results for "x".', 'Search Google instead', 'Hacker News did not respond.'])
+  })
+
+  it('does not claim there are no results when the search failed', () => {
+    const html = page({ results: [], notes: [FAILED_NOTE] })
+
+    inOrder(html, [FAILED_NOTE, 'Search Google instead'])
+    expect(html).not.toContain('No results')
+  })
+
+  it('puts a block notice above the results and notes below them', () => {
+    const html = page({
+      notes: ['A source note.'],
+      notice: { text: 'Blocked other.example.', undoSite: 'other.example' }
+    })
+
+    inOrder(html, ['Blocked other.example.', '>Why bread rises<', 'A source note.'])
+    expect(html).toMatch(/value="clear" aria-label="Undo blocking other\.example">Undo</)
+    expect(html).toContain('name="site" value="other.example"')
+  })
+
+  it('shows only the focused search box for an empty query', () => {
+    const html = page({ query: '', results: [] })
+
+    expect(html).toMatch(/<form[^>]*method="get" action="casement:\/\/search\/"/)
+    expect(html).toMatch(/<input[^>]*name="q"[^>]*value=""[^>]*autofocus/)
+    expect(html).not.toContain('No results')
+    expect(html).not.toContain('Google')
+    expect(html).not.toContain('method="post"')
+  })
+
+  it('leaves the focus alone once there is a search, and keeps it in the box', () => {
+    const html = page()
+
+    expect(html).toMatch(/<input[^>]*name="q"[^>]*value="bread"/)
+    expect(html).not.toContain('autofocus')
+  })
+
+  it('titles the page after the search', () => {
+    expect(page({ query: 'a<b' })).toContain('<title>a&lt;b - Casement search</title>')
+    expect(page({ query: '', results: [] })).toContain('<title>Casement search</title>')
+    expect(page()).toContain('<html lang="en">')
+  })
+
+  it('is sent with headers that allow no scripts, caching, referrer or framing', () => {
+    expect(PAGE_HEADERS).toEqual({
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy':
+        "default-src 'none'; style-src 'unsafe-inline'; form-action casement:; frame-ancestors 'none'; base-uri 'none'"
+    })
+  })
+})
