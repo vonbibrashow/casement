@@ -31,6 +31,9 @@ const PER_SITE = 2
 const WORDS_SEARCHED = 6
 const SNIPPET_LENGTH = 300
 const SNIPPET_LEAD = 100
+// No wait is longer than 30 days, unless the clock was wrong. The extra day allows for small
+// corrections of the clock.
+const LONGEST_WAIT_MS = 31 * 24 * 60 * 60 * 1000
 
 // feeds.id is never reused, so a late save cannot land on another feed.
 // posts.position is the place in the feed: undated posts have nothing else to tell their age by.
@@ -209,9 +212,10 @@ export class IndexStore {
     const row = this.db
       .prepare(
         `SELECT id, url, etag, last_modified AS lastModified, failures FROM feeds
-         WHERE next_at IS NULL OR next_at <= ? ORDER BY next_at, shuffle LIMIT 1`
+         WHERE next_at IS NULL OR next_at <= ? OR next_at > ?
+         ORDER BY next_at, shuffle LIMIT 1`
       )
-      .get(now)
+      .get(now, now + LONGEST_WAIT_MS)
     return (row as unknown as FeedRow | undefined) ?? null
   }
 

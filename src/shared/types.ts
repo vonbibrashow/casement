@@ -115,6 +115,15 @@ export const DEFAULT_URL = 'https://www.google.com'
 
 export type SearchEngine = 'casement' | 'google' | 'duckduckgo' | 'bing'
 
+/** Why the search index is not growing at the moment. */
+export type StopReason =
+  | 'daily-limit'
+  | 'index-full'
+  | 'drive-full'
+  | 'offline'
+  | 'up-to-date'
+  | 'no-list'
+
 /**
  * Where the workspace switcher lives. `toolbar` drops the side rail entirely
  * and folds switching into the workspace name in the top bar, which already

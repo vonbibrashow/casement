@@ -196,6 +196,15 @@ describe('feeds', () => {
     store.setFeeds([...urls, 'https://new.example/feed'])
     expect(store.nextFeed(2000)?.url).toBe('https://new.example/feed')
   })
+
+  it('takes a feed due impossibly late for one that is due', () => {
+    // Saved while the clock was wrong. The longest wait there is, is 30 days.
+    const id = add([])
+    store.save(id, null, { failures: 0, nextAt: 30 * DAY })
+    expect(store.nextFeed(0)).toBeNull()
+    store.save(id, null, { failures: 0, nextAt: 32 * DAY })
+    expect(store.nextFeed(0)).toMatchObject({ id })
+  })
 })
 
 describe('search', () => {
