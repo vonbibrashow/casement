@@ -85,17 +85,27 @@ export function deleteIndex(file: string): void {
   for (const ending of ['-shm', '-wal', '']) rmSync(file + ending, { force: true })
 }
 
-function combinations(items: string[], size: number): string[][] {
-  if (size === 0) return [[]]
-  return items.flatMap((item, i) =>
-    combinations(items.slice(i + 1), size - 1).map((rest) => [item, ...rest])
-  )
+/** An FTS5 search for at least so many of the terms. */
+function atLeast(count: number, terms: string[]): string {
+  if (count === 1) return `(${terms.join(' OR ')})`
+  if (count === terms.length) return `(${terms.join(' AND ')})`
+  const [first, ...rest] = terms
+  return `((${first} AND ${atLeast(count - 1, rest)}) OR ${atLeast(count, rest)})`
+}
+
+/** In how many ways `size` things can be picked from `from`. */
+function choose(from: number, size: number): number {
+  if (size <= 0) return size === 0 ? 1 : 0
+  return (choose(from - 1, size - 1) * from) / size
 }
 
 const quote = (word: string): string => `"${word.replaceAll('"', '""')}"`
 
-/** FTS5 searches for enough of the words, and for any in the title; null when there are none. */
-function wordSearches(words: string[]): { enough: string; inTitle: string } | null {
+/**
+ * The SQL that finds posts with enough of the words, each with a score, the lowest being the best,
+ * and whether any of the words is in its title. Null when there are no words to look for.
+ */
+export function wordSearch(words: string[]): { sql: string; values: string[] } | null {
   const longest = words
     .filter((word) => !SPACELESS.test(word))
     .sort((a, b) => b.length - a.length)
@@ -107,8 +117,27 @@ function wordSearches(words: string[]): { enough: string; inTitle: string } | nu
   )
   // Rounded first: a product a hair above a whole number would ask for one word too many.
   const needed = Math.ceil(Number((TUNING.minMatch * terms.length).toFixed(6)))
-  const enough = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
-  return { enough: enough.join(' OR '), inTitle: `{title} : (${terms.join(' OR ')})` }
+  // The scores are those of a search for every combination of `needed` words, where a post counts
+  // once for each combination it holds. But bm25 is slow with that many phrases, so it gets each
+  // word once, and the result is multiplied by the number of combinations with that word:
+  // choose(words in the post - 1, needed - 1), here built up from 1 for each word past `needed`.
+  const more = terms.slice(needed).map((_, i) => ({
+    search: atLeast(needed + i + 1, terms),
+    combinations: choose(needed + i - 1, needed - 2)
+  }))
+  const isIn = 'IN (SELECT rowid FROM words WHERE words MATCH ?)'
+  const times = ['1', ...more.map((step) => `${step.combinations} * (rowid ${isIn})`)].join(' + ')
+  return {
+    // The plus sign keeps SQLite from looking up the posts one by one, which takes minutes.
+    sql: `SELECT rowid AS post, bm25(words, 4, 1) * (${times}) AS score, rowid ${isIn} AS titled
+      FROM words WHERE words MATCH ? AND +rowid ${isIn}`,
+    values: [
+      ...more.map((step) => step.search),
+      `{title} : ${atLeast(1, terms)}`,
+      atLeast(1, terms),
+      atLeast(needed, terms)
+    ]
+  }
 }
 
 /** The start of the text, or the part around the first of the words when that is further on. */
@@ -303,24 +332,20 @@ export class IndexStore {
   /** The best 20 posts, at most two from one site, those with the words in the title first. */
   search(query: string): SourceResult[] {
     const words = mainWords(query)
-    const searches = wordSearches(words)
-    if (!searches) return []
+    const found = wordSearch(words)
+    if (!found) return []
     // Titles get places of their own, or texts that repeat a word would take them all.
     // The posts are read last: their texts are most of the file.
     const candidates = this.db
       .prepare(
-        `WITH found AS MATERIALIZED (
-           SELECT rowid AS post, bm25(words, 4, 1) AS score,
-             rowid IN (SELECT rowid FROM words WHERE words MATCH ?) AS titled
-           FROM words WHERE words MATCH ?
-         )
+        `WITH found AS MATERIALIZED (${found.sql})
          SELECT url, title, text, date FROM (
            SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
            UNION
            SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
          ) JOIN posts ON posts.id = post ORDER BY score`
       )
-      .all(searches.inTitle, searches.enough) as unknown as Post[]
+      .all(...found.values) as unknown as Post[]
 
     // The sort is stable, so equal matches stay in SQLite's order.
     const ranked = candidates

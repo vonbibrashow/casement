@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SourceResult } from '../types'
 import type { Post } from './feed'
 import { rank } from '../rank'
-import { deleteIndex, IndexStore, isDamaged } from './store'
+import { deleteIndex, IndexStore, isDamaged, wordSearch } from './store'
 
 const FEED = 'https://a.example/feed'
 const DAY = 24 * 60 * 60 * 1000
@@ -423,6 +423,75 @@ describe('search', () => {
     const results = store.search('rust')
     expect(results).toHaveLength(20)
     expect(results.filter((r) => r.url.includes('big.example'))).toHaveLength(2)
+  })
+})
+
+describe('the word search', () => {
+  // "class" and "pie" are searched in two forms each.
+  const WORDS = ['class', 'pie', 'garden', 'walnut', 'copper', 'lantern']
+
+  let words: DatabaseSync
+
+  beforeEach(() => {
+    words = new DatabaseSync(':memory:')
+    words.exec(`CREATE VIRTUAL TABLE words USING fts5(
+      title, body, content='', contentless_delete=1, tokenize='porter unicode61'
+    )`)
+    let seed = 1
+    const random = (below: number): number => {
+      seed = (seed * 48_271) % 2_147_483_647
+      return seed % below
+    }
+    // Each word is rarer than the one before it: the first is in most posts, the last in few.
+    const pool = WORDS.flatMap((word, i) => Array<string>(12 - 2 * i).fill(word))
+    const text = (length: number): string =>
+      Array.from({ length }, () => pool[random(50)] ?? 'filler').join(' ')
+    const add = words.prepare('INSERT INTO words (title, body) VALUES (?, ?)')
+    for (let i = 0; i < 1500; i++) add.run(text(1 + random(4)), text(2 + random(20)))
+  })
+
+  afterEach(() => words.close())
+
+  function combinations(items: string[], size: number): string[][] {
+    if (size === 0) return [[]]
+    return items.flatMap((item, i) =>
+      combinations(items.slice(i + 1), size - 1).map((rest) => [item, ...rest])
+    )
+  }
+
+  /** Best first. Scores are rounded, as adding the same numbers in another order can change the last digit. */
+  function ordered(sql: string, values: string[]): string[] {
+    return words
+      .prepare(sql)
+      .all(...values)
+      .map(({ post, score }) => ({ post: Number(post), score: Number(score).toPrecision(9) }))
+      .sort((a, b) => Number(a.score) - Number(b.score) || a.post - b.post)
+      .map(({ post, score }) => `${post}: ${score}`)
+  }
+
+  it.each([
+    [1, 1],
+    [2, 2],
+    [3, 2],
+    [4, 3],
+    [5, 3],
+    [6, 4]
+  ])('of %i words gives the posts and order of every combination of %i', (count, needed) => {
+    const searched = WORDS.slice(0, count)
+    const terms = searched.map((word) =>
+      word === 'class' || word === 'pie' ? `("${word}" OR "${word}s")` : `"${word}"`
+    )
+    const every = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
+    const expected = ordered(
+      'SELECT rowid AS post, bm25(words, 4, 1) AS score FROM words WHERE words MATCH ?',
+      [every.join(' OR ')]
+    )
+
+    const { sql, values } = wordSearch(searched)!
+
+    expect(expected.length).toBeGreaterThan(100)
+    expect(expected.length).toBeLessThan(1500)
+    expect(ordered(sql, values)).toEqual(expected)
   })
 })
 
