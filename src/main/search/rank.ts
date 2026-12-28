@@ -19,7 +19,7 @@ export const TUNING = {
 const withoutFinalDot = (host: string): string => host.replace(/\.+$/, '')
 
 /** What two links to the same page share; null for anything but a web address. */
-function pageKey(address: string): string | null {
+export function pageKey(address: string): string | null {
   let url: URL
   try {
     url = new URL(address)
@@ -37,14 +37,24 @@ function pageKey(address: string): string | null {
   return `${host}:${url.port}${url.pathname.replace(/\/$/, '')}?${query}`
 }
 
+type Texts = Pick<SourceResult, 'title' | 'snippet' | 'fullText'>
+
 /** How well a result fits the main words, 0 to 1. */
-export function matchOf(
-  words: string[],
-  { title, snippet, fullText = snippet }: Pick<SourceResult, 'title' | 'snippet' | 'fullText'>
-): number {
+export function matchOf(words: string[], { title, snippet, fullText = snippet }: Texts): number {
   const inTitle = matchShare(words, title)
   const inAll = matchShare(words, `${title} ${fullText}`)
   return TUNING.titleShare * inTitle + (1 - TUNING.titleShare) * inAll
+}
+
+/** Whether a result has enough of the main words to be shown at all. */
+export function passes(words: string[], result: Texts): boolean {
+  // A snippet can leave out why the source gave this result, so its title has to fit as well.
+  // A full text hides nothing.
+  const share =
+    result.fullText === undefined
+      ? matchOf(words, result)
+      : matchShare(words, `${result.title} ${result.fullText}`)
+  return share >= TUNING.minMatch
 }
 
 export function rank(
@@ -65,10 +75,9 @@ export function rank(
       const boosted = matchesSite(site, prefs.boosted)
       if (matchesSite(site, prefs.blocked)) return
       if (!boosted && matchesSite(site, aiSites)) return
-      const share = matchOf(words, source)
-      if (share < TUNING.minMatch) return
+      if (!passes(words, source)) return
 
-      let score = share / (TUNING.rankOffset + index + 1)
+      let score = matchOf(words, source) / (TUNING.rankOffset + index + 1)
       if (source.date !== null && source.date < TUNING.beforeAi) score *= TUNING.old
       if (source.kind === 'discussion') score *= TUNING.discussion
       if (source.kind === 'personal') score *= TUNING.personal

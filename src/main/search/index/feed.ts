@@ -49,7 +49,8 @@ function entries(xml: string): Fields[] {
   let field: { name: string; depth: number; value: string; literal: boolean } | null = null
 
   const add = (name: string, value: string) => {
-    if (!entry!.fields.get(name)) entry!.fields.set(name, value)
+    // SQLite gives text back only up to the first NUL.
+    if (!entry!.fields.get(name)) entry!.fields.set(name, value.replaceAll('\0', ''))
   }
 
   // An error left set would make any later write throw.

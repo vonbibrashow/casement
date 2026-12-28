@@ -20,6 +20,12 @@ const atom = (entry: string): string =>
 const LINK = '<link>https://a.example/1</link>'
 
 describe('readFeed', () => {
+  // SQLite gives text back only up to the first one.
+  it('leaves out NUL characters', () => {
+    const xml = item(`<title>Fi\0sh</title>${LINK}<description>Fry\0 them</description>`)
+    expect(read(xml)).toMatchObject([{ title: 'Fish', text: 'Fry them' }])
+  })
+
   it('reads RSS 2.0', () => {
     const xml = item(
       `<title>Fish &amp;amp; chips</title>${LINK}<description>&lt;p&gt;Fry &lt;b&gt;them&lt;/b&gt;&lt;/p&gt;&lt;p&gt;1 &amp;lt; 2&lt;/p&gt;</description><pubDate>Thu, 01 May 2025 12:00:00 GMT</pubDate>`

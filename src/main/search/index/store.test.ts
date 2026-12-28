@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SourceResult } from '../types'
 import type { Post } from './feed'
-import { IndexStore, isDamaged } from './store'
+import { rank } from '../rank'
+import { deleteIndex, IndexStore, isDamaged } from './store'
 
 const FEED = 'https://a.example/feed'
 const DAY = 24 * 60 * 60 * 1000
@@ -238,6 +239,45 @@ describe('search', () => {
     expect(find('walnut table')).toEqual(['title', 'text'])
   })
 
+  it('puts more mentions in the title first among equal matches', () => {
+    add([
+      post('text', 'Rust tale one', 'rust rust'),
+      post('title', 'Rust rust tale', 'some words')
+    ])
+    expect(find('rust')).toEqual(['title', 'text'])
+  })
+
+  it('finds a word that is only in the text, and so does the ranking', () => {
+    add([post('1', 'My week', 'I tried rust'), post('2', 'My month', 'I tried bread')])
+    expect(find('rust')).toEqual(['1'])
+    const ranked = rank('rust', [store.search('rust')], { boosted: [], blocked: [] }, new Set())
+    expect(paths(ranked)).toEqual(['1'])
+  })
+
+  it('does not let texts that repeat a word crowd out titles', () => {
+    const many = (feed: string, title: string, text: string, count: number): void => {
+      const posts = Array.from({ length: count }, (_, n) => ({ ...post('', title, text), url: `https://${feed}${n}.example/${feed}` }))
+      add(posts, `https://${feed}.example/feed`)
+    }
+    for (const feed of ['text1', 'text2', 'text3']) many(feed, 'My week', 'rust '.repeat(50), 20)
+    many('text4', 'My week', 'rust '.repeat(50), 10)
+    many('titled', 'Learning Rust the slow way', 'plain words '.repeat(100), 10)
+    const found = find('rust')
+    expect(found).toHaveLength(20)
+    expect(found.slice(0, 10)).toEqual(Array(10).fill('titled'))
+    expect(found.slice(10).every((path) => path.startsWith('text'))).toBe(true)
+  })
+
+  it('shows one page once, however its address is written', () => {
+    const at = (url: string): Post => ({ ...post('', 'Rust'), url })
+    add([at('https://a.example/x?utm_source=rss'), at('https://b.example/y')])
+    add([at('https://a.example/x?utm_source=atom'), at('http://www.b.example/y/')], 'https://b.example/feed')
+    expect(store.search('rust')).toHaveLength(2)
+    add([at('https://a.example/x'), at('https://a.example/other')], 'https://c.example/feed')
+    expect(find('rust').sort()).toEqual(expect.arrayContaining(['other', 'x']))
+    expect(store.search('rust')).toHaveLength(3)
+  })
+
   it('treats the search as plain words', () => {
     add([post('1', 'C++ and rust near "quoted" things')])
     for (const query of ['"', '*', 'NEAR', 'AND', 'NOT', '"rust', 'rust*', 'NEAR(rust quoted)', 'title:rust', '-rust', '^rust', '(', '\0', "'"]) {
@@ -348,6 +388,16 @@ describe('the file', () => {
     expect(find('rust')).toEqual(['2'])
   })
 
+  it('is deleted with the files beside it', () => {
+    store.close()
+    const files = [file, `${file}-wal`, `${file}-shm`]
+    for (const path of files) writeFileSync(path, 'left over')
+    deleteIndex(file)
+    expect(files.filter((path) => existsSync(path))).toEqual([])
+    deleteIndex(file)
+    store = IndexStore.open(file)
+  })
+
   it('leaves a locked file alone', () => {
     add([post('1', 'Rust')])
     store.close()
@@ -385,7 +435,12 @@ describe('the file', () => {
     expect(isDamaged(error)).toBe(true)
     // What FTS5 reports for its own tables: SQLITE_CORRUPT_VTAB.
     expect(isDamaged(Object.assign(new Error(), { errcode: 267 }))).toBe(true)
-    expect(isDamaged(Object.assign(new Error(), { errcode: 5 }))).toBe(false)
+    // A damaged index can also break a rule it should not: SQLITE_CONSTRAINT, without a reason.
+    expect(isDamaged(Object.assign(new Error(), { errcode: 19 }))).toBe(true)
+    // SQLITE_BUSY, and a missing value, which is a mistake in the code.
+    for (const errcode of [5, 1299]) {
+      expect(isDamaged(Object.assign(new Error(), { errcode }))).toBe(false)
+    }
     expect(isDamaged(new Error('database is locked'))).toBe(false)
   })
 })

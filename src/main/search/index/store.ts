@@ -1,7 +1,7 @@
 import { rmSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { hostOf } from '@shared/host'
-import { matchOf, TUNING } from '../rank'
+import { matchOf, pageKey, passes, TUNING } from '../rank'
 import { mainWords, SPACELESS } from '../text'
 import type { SourceResult } from '../types'
 import { choosePosts, type Post } from './feed'
@@ -70,7 +70,13 @@ class OtherVersion extends Error {}
 export function isDamaged(error: unknown): boolean {
   const code = (error as { errcode?: number } | null)?.errcode ?? 0
   // The low byte is the general kind: 11 is SQLITE_CORRUPT, 26 SQLITE_NOTADB.
-  return [11, 26].includes(code & 0xff)
+  // A damaged index can also fail a constraint, with a bare 19. Mistakes in the data say which one.
+  return [11, 26].includes(code & 0xff) || code === 19
+}
+
+/** Deletes the index, which must be closed: Windows does not delete an open file. */
+export function deleteIndex(file: string): void {
+  for (const ending of ['', '-wal', '-shm']) rmSync(file + ending, { force: true })
 }
 
 function combinations(items: string[], size: number): string[][] {
@@ -82,8 +88,8 @@ function combinations(items: string[], size: number): string[][] {
 
 const quote = (word: string): string => `"${word.replaceAll('"', '""')}"`
 
-/** The FTS5 search for posts with enough of the words, or null when there is nothing to look for. */
-function wordSearch(words: string[]): string | null {
+/** FTS5 searches for enough of the words, and for any in the title; null when there are none. */
+function wordSearches(words: string[]): { enough: string; inTitle: string } | null {
   const longest = words
     .filter((word) => !SPACELESS.test(word))
     .sort((a, b) => b.length - a.length)
@@ -95,9 +101,8 @@ function wordSearch(words: string[]): string | null {
   )
   // Rounded first: a product a hair above a whole number would ask for one word too many.
   const needed = Math.ceil(Number((TUNING.minMatch * terms.length).toFixed(6)))
-  return combinations(terms, needed)
-    .map((some) => `(${some.join(' AND ')})`)
-    .join(' OR ')
+  const enough = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
+  return { enough: enough.join(' OR '), inTitle: `{title} : (${terms.join(' OR ')})` }
 }
 
 /** The start of the text, or the part around the first of the words when that is further on. */
@@ -145,7 +150,7 @@ export class IndexStore {
       return new IndexStore(file)
     } catch (error) {
       if (!isDamaged(error) && !(error instanceof OtherVersion)) throw error
-      for (const ending of ['', '-wal', '-shm']) rmSync(file + ending, { force: true })
+      deleteIndex(file)
       return new IndexStore(file)
     }
   }
@@ -155,7 +160,6 @@ export class IndexStore {
     try {
       this.prepareFile()
     } catch (error) {
-      // Windows does not delete an open file.
       this.db.close()
       throw error
     }
@@ -272,32 +276,45 @@ export class IndexStore {
     }
   }
 
-  /** The best 20 posts, at most two from one site. */
+  /** The best 20 posts, at most two from one site, those with the words in the title first. */
   search(query: string): SourceResult[] {
     const words = mainWords(query)
-    const match = wordSearch(words)
-    if (!match) return []
+    const searches = wordSearches(words)
+    if (!searches) return []
+    // Titles get places of their own, or texts that repeat a word would take them all.
     // The posts are read last: their texts are most of the file.
     const candidates = this.db
       .prepare(
-        `SELECT url, title, text, date FROM (
-           SELECT rowid AS found, bm25(words, 4, 1) AS score FROM words
-           WHERE words MATCH ? ORDER BY score LIMIT ${CANDIDATES}
-         ) JOIN posts ON posts.id = found ORDER BY score`
+        `WITH found AS MATERIALIZED (
+           SELECT rowid AS post, bm25(words, 4, 1) AS score,
+             rowid IN (SELECT rowid FROM words WHERE words MATCH ?) AS titled
+           FROM words WHERE words MATCH ?
+         )
+         SELECT url, title, text, date FROM (
+           SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
+           UNION
+           SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
+         ) JOIN posts ON posts.id = post ORDER BY score`
       )
-      .all(match) as unknown as Post[]
+      .all(searches.inTitle, searches.enough) as unknown as Post[]
+
+    // The sort is stable, so equal matches stay in SQLite's order.
+    const ranked = candidates
+      .map((post) => toResult(post, words))
+      .filter((result) => passes(words, result))
+      .map((result) => ({ result, match: matchOf(words, result) }))
+      .sort((a, b) => b.match - a.match)
 
     const results: SourceResult[] = []
     const seen = new Set<string>()
     const perSite = new Map<string, number>()
-    for (const post of candidates) {
-      const site = hostOf(post.url)
+    for (const { result } of ranked) {
+      const page = pageKey(result.url)
+      const site = hostOf(result.url)
       const taken = perSite.get(site) ?? 0
       // Two feeds of one site can hold the same post.
-      if (taken === PER_SITE || seen.has(post.url)) continue
-      const result = toResult(post, words)
-      if (matchOf(words, result) < TUNING.minMatch) continue
-      seen.add(post.url)
+      if (page === null || taken === PER_SITE || seen.has(page)) continue
+      seen.add(page)
       perSite.set(site, taken + 1)
       if (results.push(result) === RESULTS) break
     }

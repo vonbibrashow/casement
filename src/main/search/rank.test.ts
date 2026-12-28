@@ -98,6 +98,14 @@ describe('rank', () => {
     expect(sites([[result('https://not.example/', post), found]])).toEqual(['found.example'])
   })
 
+  it('keeps a result with every word in its full text only, for half the score', () => {
+    const post = { title: 'Bread', snippet: 'Day one', fullText: 'My sourdough starter' }
+    const inText = result('https://text.example/', post)
+    const partly = result('https://partly.example/', { title: 'Sourdough', snippet: 'My starter' })
+    expect(sites([[inText], [partly]])).toEqual(['partly.example', 'text.example'])
+    expect(urls([[{ ...inText, fullText: 'My starter' }]])).toEqual([])
+  })
+
   it('lifts a personal site from rank 4 above rank 1, but not from rank 5', () => {
     const personalAt = (place: number): string => {
       const results = list('a', place)
