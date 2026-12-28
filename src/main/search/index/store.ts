@@ -80,7 +80,9 @@ export function isDamaged(error: unknown): boolean {
 
 /** Deletes the index, which must be closed: Windows does not delete an open file. */
 export function deleteIndex(file: string): void {
-  for (const ending of ['', '-wal', '-shm']) rmSync(file + ending, { force: true })
+  // The index itself goes last, so that it is still whole when another file is locked. Without its
+  // -wal file it may not be, so -shm, which SQLite can make again, is tried first.
+  for (const ending of ['-shm', '-wal', '']) rmSync(file + ending, { force: true })
 }
 
 function combinations(items: string[], size: number): string[][] {

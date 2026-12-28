@@ -26,7 +26,13 @@ export function getSettings(): AppSettings {
 export function setSettings(next: Partial<AppSettings>): AppSettings {
   cache = cleanSettings({ ...getSettings(), ...next })
   write(cache)
-  for (const listener of listeners) listener()
+  for (const listener of listeners) {
+    try {
+      listener()
+    } catch {
+      console.error('A listener for changed settings failed')
+    }
+  }
   return cache
 }
 

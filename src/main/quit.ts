@@ -14,6 +14,8 @@ export interface QuitSteps {
   /** Wait for saves already asked for; must not reject. */
   pendingWrites(): Promise<void>
   cleanup(): Promise<void>
+  /** Resolves when its process has gone; must not reject. */
+  stopIndex(): Promise<void>
   quit(): void
 }
 
@@ -42,14 +44,18 @@ export function quitHandler(steps: QuitSteps): (event: { preventDefault(): void 
 }
 
 async function runSteps(steps: QuitSteps): Promise<void> {
+  let indexStopped: Promise<void> | undefined
   try {
     await steps.closeWindows()
+    // Not before: only now is it certain that the app quits.
+    indexStopped = steps.stopIndex()
     await steps.pendingWrites()
     await steps.cleanup()
   } catch (err) {
     console.error('Quitting did not finish cleaning up', err)
   }
   await steps.pendingWrites()
+  await indexStopped
 }
 
 /** Close every window, then wait until no page is left that could still write. */

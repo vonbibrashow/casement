@@ -21,6 +21,7 @@ describe('quitHandler', () => {
     closeWindows: step('close'),
     pendingWrites: step('writes'),
     cleanup: step('cleanup'),
+    stopIndex: async () => {},
     quit: () => void log.push('quit'),
     ...changes
   })
@@ -64,6 +65,18 @@ describe('quitHandler', () => {
     expect(log.filter((l) => l === 'quit')).toHaveLength(1)
   })
 
+  it('stops the index once the windows are gone, and waits for it', async () => {
+    const stopIndex = async (): Promise<void> => {
+      log.push('index')
+      await after(1000)
+      log.push('index done')
+    }
+    quitHandler(steps({ stopIndex }))(quitEvent())
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(log.slice(0, 4)).toEqual(['close', 'close done', 'index', 'writes'])
+    expect(log.slice(-2)).toEqual(['index done', 'quit'])
+  })
+
   it('still waits for saves and quits when the cleanup rejects', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     quitHandler(steps({ cleanup: () => Promise.reject(new Error('no')) }))(quitEvent())
@@ -73,7 +86,7 @@ describe('quitHandler', () => {
     logged.mockRestore()
   })
 
-  it.each(['closeWindows', 'pendingWrites', 'cleanup'])('quits once, 8 seconds in, when %s hangs', async (name) => {
+  it.each(['closeWindows', 'pendingWrites', 'cleanup', 'stopIndex'])('quits once, 8 seconds in, when %s hangs', async (name) => {
     quitHandler(steps({ [name]: never }))(quitEvent())
     await vi.advanceTimersByTimeAsync(7999)
     expect(log).not.toContain('quit')

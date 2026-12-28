@@ -477,6 +477,17 @@ describe('the file', () => {
     store = IndexStore.open(file)
   })
 
+  it.each(['-wal', '-shm'])('deletes no index when its %s file cannot be deleted', (ending) => {
+    add([post('1', 'Rust')])
+    store.close()
+    // Like a locked file, a folder stays.
+    mkdirSync(file + ending)
+    expect(() => deleteIndex(file)).toThrow()
+    rmSync(file + ending, { recursive: true })
+    store = IndexStore.open(file)
+    expect(find('rust')).toEqual(['1'])
+  })
+
   it('leaves a locked file alone', () => {
     add([post('1', 'Rust')])
     store.close()

@@ -67,7 +67,7 @@ export function startIndex(): void {
   onSettingsChange(update)
   app.on('will-quit', () => {
     clearInterval(timer)
-    searchIndex.stop()
+    void searchIndex.stop()
   })
 }
 

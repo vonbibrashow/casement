@@ -12,12 +12,18 @@ const NONE = { feeds: 0, visited: 0, posts: 0, bytes: 0 }
 
 class FakeProcess extends EventEmitter {
   sent: ToIndex[] = []
+  started = true
   killed = false
   postMessage(message: ToIndex): void {
     this.sent.push(message)
   }
   kill(): boolean {
-    return (this.killed = true)
+    this.killed = this.started
+    return this.started
+  }
+  starts(): void {
+    this.started = true
+    this.emit('spawn')
   }
   says(message: FromIndex): void {
     this.emit('message', message)
@@ -104,6 +110,23 @@ describe('status', () => {
     client.configure('battery', 2000)
     expect(client.status()).toEqual({ ...COUNTS, pause: 'battery' })
     expect(seen.map(({ pause }) => pause)).toEqual([null, 'daily-limit', 'battery'])
+  })
+
+  it('reaches every listener, and is no trouble when one of them fails', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const seen: IndexStatus[] = []
+    client.onStatus(() => {
+      throw new Error('private')
+    })
+    client.onStatus((status) => seen.push(status))
+    client.configure(null, 2000)
+    latest().exits()
+    await pass(SECOND)
+    expect(seen).toHaveLength(3)
+    expect(processes).toHaveLength(2)
+    expect(logged).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('private')
+    logged.mockRestore()
   })
 })
 
@@ -300,6 +323,33 @@ describe('deleteIndex', () => {
     expect(latest().sent).toMatchObject([{ kind: 'configure' }, { kind: 'search' }])
   })
 
+  it('has zeros when it failed but left no index', async () => {
+    const deletion = client.deleteIndex()
+    hasIndex = false
+    latest().exits(1)
+    await expect(deletion).rejects.toThrow('could not be deleted')
+    expect(client.status()).toEqual({ ...NONE, pause: 'paused' })
+  })
+
+  it('gives up after 30 seconds and ends the process', async () => {
+    const state = watch(client.deleteIndex())
+    await pass(30 * SECOND - 1)
+    expect([state(), latest().killed]).toEqual(['waiting', false])
+    await pass(1)
+    expect([state(), latest().killed]).toEqual(['failed', true])
+    latest().exits(1)
+    expect(client.status()).toEqual({ ...COUNTS, pause: 'paused' })
+    await pass(MINUTE)
+    expect(processes).toHaveLength(1)
+    // The next one has 30 seconds of its own.
+    const next = watch(client.deleteIndex())
+    expect(processes).toHaveLength(2)
+    latest().exits(0)
+    await pass(MINUTE)
+    expect(next()).toBeUndefined()
+    expect(latest().killed).toBe(false)
+  })
+
   it('rejects when no process can be started', async () => {
     latest().exits()
     spawn = () => {
@@ -352,5 +402,37 @@ describe('stop', () => {
     latest().exits()
     client.stop()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ends a process that is still starting as soon as it has started', () => {
+    client.configure(null, 2000)
+    latest().started = false
+    void client.stop()
+    expect(latest().killed).toBe(false)
+    latest().starts()
+    expect(latest().killed).toBe(true)
+  })
+
+  it('resolves when the process has gone, also for a second call', async () => {
+    client.configure(null, 2000)
+    const both = watch(Promise.all([client.stop(), client.stop()]))
+    await pass(MINUTE)
+    expect(both()).toBe('waiting')
+    latest().exits(1)
+    await pass(0)
+    expect(both()).toEqual([undefined, undefined])
+  })
+
+  it('resolves at once without a process', async () => {
+    const state = watch(client.stop())
+    await pass(0)
+    expect(state()).toBeUndefined()
+  })
+
+  it('lets nothing start a process for a deletion', async () => {
+    hasIndex = true
+    void client.stop()
+    await expect(client.deleteIndex()).rejects.toThrow()
+    expect(processes).toHaveLength(0)
   })
 })

@@ -29,6 +29,8 @@ export class Indexer {
   private statusTimer: NodeJS.Timeout | undefined
   /** Over when the last request is, and the pause after it. */
   private turn: Promise<unknown> = Promise.resolve()
+  /** Set while a new crawler has to wait for the last request of the one before it. */
+  private crawlerWaits = false
 
   constructor(private readonly deps: IndexerDeps) {}
 
@@ -38,7 +40,7 @@ export class Indexer {
       const { store, crawler } = (this.open ??= this.openIndex())
       if (message.kind === 'search') return this.search(store, message.id, message.query)
       this.config = { run: message.run, perDay: message.perDay }
-      crawler.configure(this.config)
+      if (!this.crawlerWaits) crawler.configure(this.config)
       this.changed()
     } catch {
       this.deps.exit(1)
@@ -61,9 +63,8 @@ export class Indexer {
     return { store, crawler }
   }
 
-  /** A crawler does one request at a time itself, but knows nothing of the one before it. */
   private readonly fetch: CrawlerDeps['fetch'] = (...request) => {
-    const reply = this.turn.then(() => this.deps.fetch(...request))
+    const reply = this.deps.fetch(...request)
     const rest = (): Promise<void> => new Promise((done) => setTimeout(done, REQUEST_SPACING))
     this.turn = reply.then(rest, rest)
     return reply
@@ -109,7 +110,12 @@ export class Indexer {
       this.close()
       removeFiles(this.deps.file)
       this.open = this.openIndex()
-      this.open.crawler.configure(this.config)
+      // One request at a time, but a crawler knows only of its own.
+      this.crawlerWaits = true
+      void this.turn.then(() => {
+        this.crawlerWaits = false
+        this.open?.crawler.configure(this.config)
+      })
       this.changed()
     } catch {
       this.deps.exit(1)

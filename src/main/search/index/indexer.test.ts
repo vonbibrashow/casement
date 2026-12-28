@@ -225,7 +225,9 @@ describe('trouble', () => {
       throw DAMAGED
     })
     search('rye')
-    await pass(10 * SECOND)
+    await pass(5 * SECOND)
+    configure(true)
+    await pass(5 * SECOND)
     // One request at a time, also across the two crawlers.
     expect(requests).toHaveLength(1)
     finish(feed())
@@ -235,6 +237,28 @@ describe('trouble', () => {
     expect(requests.at(-1)).toBe(SITE_LIST_URL)
     expect(exit).not.toHaveBeenCalled()
     expect(statuses().at(-1)).toMatchObject({ feeds: 0, posts: 0 })
+  })
+
+  it('lets a pause during a visit hold for the new file too', async () => {
+    fill()
+    let finish = (_reply: FetchResult): void => {}
+    answer = () => new Promise((resolve) => (finish = resolve))
+    configure(true)
+    await pass(SECOND)
+    vi.spyOn(IndexStore.prototype, 'search').mockImplementationOnce(() => {
+      throw DAMAGED
+    })
+    const saved = vi.spyOn(IndexStore.prototype, 'save')
+    search('rye')
+    await pass(SECOND)
+    configure(false)
+    finish(feed())
+    await pass(MINUTE)
+    expect(requests).toHaveLength(1)
+    expect(saved.mock.calls.filter(([, posts]) => posts === null)).toEqual([])
+    configure(true)
+    await pass(SECOND)
+    expect(requests.at(-1)).toBe(SITE_LIST_URL)
   })
 })
 

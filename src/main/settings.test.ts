@@ -88,6 +88,20 @@ it('tells of a change once it applies', async () => {
   expect(seen).toEqual([true, false])
 })
 
+it('goes on when a listener fails, and logs nothing of the reason', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { onSettingsChange, setSettings } = await start()
+  const other = vi.fn()
+  onSettingsChange(() => {
+    throw new Error('private.test')
+  })
+  onSettingsChange(other)
+  expect(setSettings({ indexPaused: true }).indexPaused).toBe(true)
+  expect(other).toHaveBeenCalledOnce()
+  expect(logged.mock.calls).toEqual([['A listener for changed settings failed']])
+  logged.mockRestore()
+})
+
 it('keeps a blocked site with an underscore after a restart', async () => {
   ;(await start()).setSettings({ blockedSites: ['my_blog.example.com'] })
   expect((await start()).getSettings().blockedSites).toEqual(['my_blog.example.com'])

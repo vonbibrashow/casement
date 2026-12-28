@@ -6,8 +6,10 @@ import type { FromIndex, IndexCounts, ToIndex } from './messages'
 export interface IndexProcess {
   postMessage(message: ToIndex): void
   on(event: 'message', listener: (message: FromIndex) => void): unknown
+  on(event: 'spawn', listener: () => void): unknown
   on(event: 'exit', listener: (code: number) => void): unknown
-  kill(): unknown
+  /** False when there was nothing to end, as while the process is still starting. */
+  kill(): boolean
 }
 
 export interface IndexClientDeps {
@@ -29,12 +31,18 @@ interface Deletion {
   reject(error: Error): void
   /** Told to index again before the files were gone. */
   startAfter: boolean
+  timer: NodeJS.Timeout
 }
 
 const SEARCH_LIMIT_MS = 3000
+const DELETE_LIMIT_MS = 30_000
 const RESTART_AFTER_MS = [1000, 5000, 30_000]
 const CRASH_WINDOW_MS = 10 * 60 * 1000
 const NOTHING: IndexCounts = { feeds: 0, visited: 0, posts: 0, bytes: 0 }
+
+function end(process: IndexProcess): void {
+  if (!process.kill()) process.on('spawn', () => process.kill())
+}
 
 /** The main process's side of the index: starts its process when needed, and talks to it. */
 export class IndexClient {
@@ -52,7 +60,8 @@ export class IndexClient {
   private crashes: number[] = []
   private restart: NodeJS.Timeout | undefined
   private failed = false
-  private ended = false
+  /** Set once stopped: resolves when the process has gone. */
+  private gone: Promise<void> | null = null
 
   constructor(private readonly deps: IndexClientDeps) {}
 
@@ -91,9 +100,13 @@ export class IndexClient {
     this.listeners.push(listener)
   }
 
-  /** Does not start a new index afterwards, unless told to meanwhile. */
+  /**
+   * Rejects when the files are not gone within 30 seconds. Does not start a new index afterwards,
+   * unless told to meanwhile.
+   */
   deleteIndex(): Promise<void> {
     if (this.deletion) return this.deletion.promise
+    if (this.gone) return Promise.reject(new Error('The app is closing'))
     clearTimeout(this.restart)
     this.restart = undefined
     try {
@@ -101,30 +114,48 @@ export class IndexClient {
     } catch {
       return Promise.reject(new Error('The index process did not start'))
     }
+    const { process } = this
+    const timer = setTimeout(() => {
+      end(process)
+      this.exited(1)
+    }, DELETE_LIMIT_MS)
     let settle!: Pick<Deletion, 'resolve' | 'reject'>
     const promise = new Promise<void>((resolve, reject) => (settle = { resolve, reject }))
-    this.deletion = { promise, ...settle, startAfter: false }
-    this.process.postMessage({ kind: 'delete' })
+    this.deletion = { promise, ...settle, startAfter: false, timer }
+    process.postMessage({ kind: 'delete' })
     return promise
   }
 
-  stop(): void {
-    this.ended = true
-    clearTimeout(this.restart)
+  /** For good. Resolves when the process has gone. */
+  stop(): Promise<void> {
+    if (this.gone) return this.gone
     const { process, deletion } = this
+    this.gone = new Promise((resolve) => {
+      if (process) process.on('exit', () => resolve())
+      else resolve()
+    })
+    clearTimeout(this.restart)
+    clearTimeout(deletion?.timer)
     this.process = null
     this.deletion = null
-    process?.kill()
+    if (process) end(process)
     this.failSearches()
     deletion?.reject(new Error('The app is closing'))
+    return this.gone
   }
 
   private tell(): void {
-    for (const listener of this.listeners) listener(this.status())
+    for (const listener of this.listeners) {
+      try {
+        listener(this.status())
+      } catch {
+        console.error('A listener for the index status failed')
+      }
+    }
   }
 
   private startIfNeeded(): void {
-    if (this.process || this.restart || this.failed || this.ended) return
+    if (this.process || this.restart || this.failed || this.gone) return
     // Without an index and without leave to fill one, there is nothing to do.
     if (this.pause !== null && !this.deps.hasIndex()) return
     try {
@@ -175,6 +206,7 @@ export class IndexClient {
 
   private exited(code: number): void {
     const { deletion } = this
+    clearTimeout(deletion?.timer)
     this.process = null
     this.deletion = null
     this.stopped = null
@@ -183,12 +215,9 @@ export class IndexClient {
       this.crashed()
       return this.tell()
     }
-    if (code === 0) {
-      this.counts = NOTHING
-      deletion.resolve()
-    } else {
-      deletion.reject(new Error('The index files could not be deleted'))
-    }
+    if (code === 0 || !this.deps.hasIndex()) this.counts = NOTHING
+    if (code === 0) deletion.resolve()
+    else deletion.reject(new Error('The index files could not be deleted'))
     if (deletion.startAfter) this.startIfNeeded()
     this.tell()
   }
