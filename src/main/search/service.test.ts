@@ -12,7 +12,7 @@ const SHARED = 'Boost and Block are off while this panel is shared with control.
 const result = (site: string): SourceResult => ({
   url: `https://${site}/bread`,
   title: 'Bread',
-  snippet: '',
+  snippet: 'With butter',
   kind: 'link',
   date: null,
   facts: [],
@@ -358,7 +358,8 @@ describe('boosting and blocking', () => {
 
   it('keeps only the newest 200 notices', async () => {
     const { code, rate, html, setPrefs } = setup()
-    const url = (i: number) => `casement://search/?q=bread+${i}`
+    // Different searches with the same main word, so the results match them all.
+    const url = (i: number) => `casement://search/?q=bread${'.'.repeat(i)}`
     for (let i = 0; i <= 200; i++) {
       await rate({ code: await code(url(i)), action: 'block', site: 'one.example' })
       setPrefs({ boosted: [], blocked: [] })

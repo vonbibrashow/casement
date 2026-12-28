@@ -88,9 +88,9 @@ account details are sent.
 **How results are ordered.** A result ranks higher the more of your search's
 main words are in its title and text, and the higher its source placed it.
 Stories and questions posted before ChatGPT's release (30 November 2022), and
-those with replies, get a small lift. Results with fewer than half of the main words are dropped. One page
-shows at most five results from one Stack Exchange site or from Hacker News's
-own posts, and two from any other site.
+those with replies, get a small lift. Results with fewer than 60% of the main words are
+dropped. One page shows at most five results from one Stack Exchange site or
+from Hacker News's own posts, and two from any other site.
 
 Sites on the [HUGE AI Blocklist](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist)
 by laylavish (CC0) are hidden. A copy comes with the app, and a newer one is

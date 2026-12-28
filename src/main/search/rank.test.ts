@@ -47,14 +47,14 @@ describe('rank', () => {
     expect(far[0].boosted).toBe(false)
   })
 
-  it('keeps a full match above a half match that has every multiplier', () => {
+  it('drops a half match even when it has every multiplier', () => {
     const half = result('https://half.example/', {
       title: 'Sourdough bread',
       kind: 'discussion',
       date: Date.UTC(2015, 0, 1)
     })
     const full = result('https://full.example/')
-    expect(sites([[full, half]], { ...NONE, boosted: ['half.example'] })).toEqual(['full.example', 'half.example'])
+    expect(sites([[full, half]], { ...NONE, boosted: ['half.example'] })).toEqual(['full.example'])
   })
 
   it('favours a result from before 30 November 2022', () => {
@@ -75,9 +75,11 @@ describe('rank', () => {
     expect(urls([[inSnippet]])).toHaveLength(1)
   })
 
-  it('drops a result that matches under half the main words', () => {
-    const off = result('https://off.example/', { title: 'Sourdough' })
-    expect(rank('sourdough starter rising', [[off]], NONE, NO_AI)).toEqual([])
+  it('keeps a result with three of five main words, but not with two', () => {
+    const three = result('https://three.example/', { title: 'Sourdough starter rising' })
+    const two = result('https://two.example/', { title: 'Sourdough starter' })
+    const found = rank('sourdough starter rising cold kitchen', [[two, three]], NONE, NO_AI)
+    expect(found.map((r) => r.site)).toEqual(['three.example'])
   })
 
   it('removes AI-listed sites unless boosted', () => {

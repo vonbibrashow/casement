@@ -6,7 +6,7 @@ import type { RankedResult, SitePrefs, SourceResult } from './types'
 export const TUNING = {
   perSource: 20,
   rankOffset: 10,
-  minMatch: 0.5,
+  minMatch: 0.6,
   beforeAi: Date.UTC(2022, 10, 30), // ChatGPT's release
   old: 1.2,
   discussion: 1.1,
