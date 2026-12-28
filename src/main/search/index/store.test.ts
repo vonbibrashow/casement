@@ -1,0 +1,391 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { SourceResult } from '../types'
+import type { Post } from './feed'
+import { IndexStore, isDamaged } from './store'
+
+const FEED = 'https://a.example/feed'
+const DAY = 24 * 60 * 60 * 1000
+const VISIT = { failures: 0, nextAt: 1000 }
+
+let folder: string
+let file: string
+let store: IndexStore
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'casement-index-'))
+  file = join(folder, 'index.db')
+  store = IndexStore.open(file)
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(folder, { recursive: true })
+})
+
+function reopen(): void {
+  store.close()
+  store = IndexStore.open(file)
+}
+
+const post = (path: string, title: string, text = '', date: number | null = null): Post => ({
+  url: `https://a.example/${path}`,
+  title,
+  text,
+  date
+})
+
+/** Saves the posts under a feed of their own, and gives its id. */
+function add(posts: Post[], feed = FEED): number {
+  store.setFeeds([...feedUrls(), feed])
+  const id = feedId(feed)
+  store.save(id, posts, VISIT)
+  return id
+}
+
+// Read past the store, which has no reason to list its feeds.
+function read(sql: string): Record<string, unknown>[] {
+  const db = new DatabaseSync(file)
+  try {
+    return db.prepare(sql).all()
+  } finally {
+    db.close()
+  }
+}
+const feedUrls = (): string[] => read('SELECT url FROM feeds').map((row) => row.url as string)
+const feedId = (url: string): number =>
+  read('SELECT id, url FROM feeds').find((row) => row.url === url)!.id as number
+
+const paths = (results: SourceResult[]): string[] => results.map((r) => new URL(r.url).pathname.slice(1))
+const find = (query: string): string[] => paths(store.search(query))
+
+describe('saving', () => {
+  it('keeps posts after closing', () => {
+    add([post('1', 'Rust notes', 'On lifetimes', Date.UTC(2016, 5, 1))])
+    reopen()
+    expect(find('rust')).toEqual(['1'])
+    expect(store.counts()).toMatchObject({ feeds: 1, visited: 1, posts: 1 })
+  })
+
+  it('adds, updates and keeps posts on a second visit', () => {
+    const id = add([post('gone', 'Walnut table'), post('changed', 'Zebra crossing', 'Old quagga')])
+    store.save(id, [post('changed', 'Giraffe crossing', 'New okapi'), post('new', 'Birch chair')], VISIT)
+    expect(find('walnut')).toEqual(['gone'])
+    expect(find('birch')).toEqual(['new'])
+    expect(find('giraffe')).toEqual(['changed'])
+    expect(find('crossing okapi')).toEqual(['changed'])
+    expect(store.counts().posts).toBe(3)
+    // Asked of the words table itself: search would hide a leftover word by judging the new text.
+    expect(read(`SELECT rowid FROM words WHERE words MATCH 'zebra OR quagga'`)).toEqual([])
+  })
+
+  it('updates a post of which only the date changed', () => {
+    const id = add([post('1', 'Rust', '', Date.UTC(2016, 0, 5))])
+    store.save(id, [post('1', 'Rust', '', Date.UTC(2017, 0, 5))], VISIT)
+    expect(store.search('rust')[0].date).toBe(Date.UTC(2017, 0, 5))
+  })
+
+  it('keeps the 10 newest and 10 oldest posts of all visits', () => {
+    const dated = (n: number): Post => post(`${n}`, `Rust day${n}x`, '', n * DAY)
+    const days = (from: number, to: number): Post[] =>
+      Array.from({ length: to - from + 1 }, (_, i) => dated(to - i))
+    const id = add(days(1, 20))
+    store.save(id, days(18, 25), VISIT)
+    expect(store.counts().posts).toBe(20)
+    expect(find('day10x')).toEqual(['10'])
+    expect(find('day11x')).toEqual([])
+    expect(find('day16x')).toEqual(['16'])
+    expect(read(`SELECT rowid FROM words WHERE words MATCH 'day11x'`)).toEqual([])
+  })
+
+  it('keeps undated posts in feed order, newest first, over many visits', () => {
+    const undated = (n: number): Post => post(`${n}`, `Rust day${n}x`)
+    const id = add(Array.from({ length: 15 }, (_, i) => undated(15 - i)))
+    // The feed holds only its latest post from here on.
+    for (let n = 16; n <= 40; n++) store.save(id, [undated(n)], VISIT)
+    const kept = read('SELECT url FROM posts').map((row) => Number(new URL(row.url as string).pathname.slice(1)))
+    const oldest = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    expect(kept.sort((a, b) => a - b)).toEqual([...oldest, ...oldest.map((n) => n + 30)])
+  })
+
+  it('keeps the posts when given none, and only then', () => {
+    const id = add([post('1', 'Rust')])
+    store.save(id, null, { failures: 1, nextAt: 5000 })
+    expect(find('rust')).toEqual(['1'])
+    expect(store.nextFeed(5000)).toMatchObject({ failures: 1 })
+  })
+
+  it('changes nothing when it fails halfway', () => {
+    const id = add([post('1', 'Rust')])
+    const unstorable = { ...post('2', 'Cobol'), date: {} as number }
+    const visit = { failures: 7, nextAt: 9000 }
+    expect(() => store.save(id, [post('1', 'Haskell'), unstorable], visit)).toThrow()
+    expect(find('rust')).toEqual(['1'])
+    expect(find('haskell')).toEqual([])
+    expect(store.nextFeed(1000)).toMatchObject({ id, failures: 0 })
+    store.save(id, [post('1', 'Haskell')], VISIT)
+    expect(find('haskell')).toEqual(['1'])
+  })
+
+  it('keeps one address from two feeds apart', () => {
+    add([post('1', 'Rust')])
+    add([post('1', 'Rust')], 'https://b.example/feed')
+    expect(store.counts().posts).toBe(2)
+    expect(find('rust')).toEqual(['1'])
+    store.setFeeds(['https://b.example/feed'])
+    expect(store.counts().posts).toBe(1)
+    expect(find('rust')).toEqual(['1'])
+  })
+})
+
+describe('feeds', () => {
+  it('keeps what is known about feeds that stay, and drops removed ones with their posts', () => {
+    const id = add([post('1', 'Rust')])
+    add([post('2', 'Rust')], 'https://b.example/feed')
+    store.save(id, null, { etag: 'e', lastModified: 'm', failures: 2, nextAt: 50 })
+    store.setFeeds([FEED, FEED, 'https://c.example/feed'])
+    expect(find('rust')).toEqual(['1'])
+    expect(read(`SELECT rowid FROM words WHERE words MATCH 'rust'`)).toHaveLength(1)
+    expect(store.counts()).toMatchObject({ feeds: 2, visited: 1, posts: 1 })
+    store.setFeeds([FEED])
+    const known = { id, url: FEED, etag: 'e', lastModified: 'm', failures: 2 }
+    expect({ ...store.nextFeed(50) }).toEqual(known)
+  })
+
+  it('leaves out what was fetched for a feed removed in the meantime', () => {
+    const id = add([])
+    store.setFeeds([])
+    store.setFeeds(['https://b.example/feed'])
+    store.save(id, [post('1', 'Rust')], VISIT)
+    expect(store.counts()).toMatchObject({ visited: 0, posts: 0 })
+  })
+
+  it('remembers validators that a visit does not mention, and clears those that are null', () => {
+    const id = add([])
+    store.save(id, null, { ...VISIT, etag: 'e', lastModified: 'm' })
+    store.save(id, null, VISIT)
+    expect(store.nextFeed(1000)).toMatchObject({ etag: 'e', lastModified: 'm' })
+    store.save(id, [], { ...VISIT, etag: null, lastModified: null })
+    expect(store.nextFeed(1000)).toMatchObject({ etag: null, lastModified: null })
+  })
+
+  it('gives unvisited feeds first, shuffled the same way each time, then the longest due', () => {
+    const urls = Array.from({ length: 30 }, (_, i) => `https://${i}.example/feed`)
+    store.setFeeds(urls)
+    const order: string[] = []
+    for (let i = 0; i < urls.length; i++) {
+      const feed = store.nextFeed(0)!
+      expect(store.nextFeed(0)).toEqual(feed)
+      if (i === 15) {
+        reopen()
+        expect(store.nextFeed(0)).toEqual(feed)
+      }
+      order.push(feed.url)
+      store.save(feed.id, null, { failures: 0, nextAt: 1000 - i })
+    }
+    expect([...order].sort()).toEqual([...urls].sort())
+    expect(order).not.toEqual(urls)
+
+    expect(store.nextFeed(970)).toBeNull()
+    expect(store.nextFeed(971)?.url).toBe(order[29])
+    expect(store.nextFeed(2000)?.url).toBe(order[29])
+    store.setFeeds([...urls, 'https://new.example/feed'])
+    expect(store.nextFeed(2000)?.url).toBe('https://new.example/feed')
+  })
+})
+
+describe('search', () => {
+  it('finds other forms of a word', () => {
+    add([post('1', 'Rusting gates')])
+    expect(find('rust')).toEqual(['1'])
+  })
+
+  // Main words lose one final "s", which leaves "clas" and "pie".
+  it.each(['class', 'business', 'pies', 'gas', 'kubernetes'])('finds "%s" by the same word', (word) => {
+    add([post('1', word)])
+    expect(find(word)).toEqual(['1'])
+  })
+
+  it('needs two of three words, but both of two', () => {
+    add([post('1', 'Walnut table')])
+    expect(find('walnut table varnish')).toEqual(['1'])
+    expect(find('walnut varnish birch')).toEqual([])
+    expect(find('walnut varnish')).toEqual([])
+  })
+
+  it('needs three of five words', () => {
+    add([post('3', 'Walnut table varnish'), post('2', 'Walnut table')])
+    expect(find('walnut table varnish birch chair')).toEqual(['3'])
+  })
+
+  it('looks for the six longest words, and judges by all', () => {
+    const query = 'ox yak emu elephants crocodile butterfly alligator porcupine armadillo'
+    const longest = 'Elephants crocodile butterfly alligator'
+    add([post('4', longest), post('6', `${longest} ox yak`), post('short', 'Ox yak emu elephants crocodile butterfly')])
+    // "4" has enough of the six longest but not of all nine; "short" the other way round.
+    expect(find(query)).toEqual(['6'])
+  })
+
+  it('puts a title match before a text match', () => {
+    const filler = 'plain words '.repeat(5)
+    add([
+      post('text', 'Walnut', `table ${filler}`),
+      post('title', 'Walnut table', filler)
+    ])
+    expect(find('walnut table')).toEqual(['title', 'text'])
+  })
+
+  it('treats the search as plain words', () => {
+    add([post('1', 'C++ and rust near "quoted" things')])
+    for (const query of ['"', '*', 'NEAR', 'AND', 'NOT', '"rust', 'rust*', 'NEAR(rust quoted)', 'title:rust', '-rust', '^rust', '(', '\0', "'"]) {
+      expect(() => store.search(query), query).not.toThrow()
+    }
+    expect(find('c++')).toEqual(['1'])
+    expect(find('"rust" near*')).toEqual(['1'])
+    // These hold nothing the index keeps, and must not match every post.
+    for (const query of ['#', '++', '# ++', '😀']) expect(find(query), query).toEqual([])
+  })
+
+  it('finds nothing for no words or only words written without spaces', () => {
+    add([post('1', '酵母 notes', '酵母')])
+    for (const query of ['', '  ', '?!', '酵母', '酵母パン']) expect(find(query), query).toEqual([])
+    expect(find('酵母 notes')).toEqual(['1'])
+  })
+
+  it('shows the matching part of a long text', () => {
+    const text = `${'Плохо 😀 filler '.repeat(70)}then varnish it ${'and more '.repeat(40)}`
+    add([post('1', 'Walnut table', text)])
+    const [{ snippet, fullText }] = store.search('walnut varnish')
+    expect(snippet).toContain('then varnish it and more')
+    expect(snippet).toMatch(/^…(Плохо|😀|filler) /)
+    expect(Array.from(snippet).length).toBeLessThanOrEqual(300)
+    expect(Array.from(snippet).length).toBeGreaterThan(250)
+    expect(fullText).toBe(text)
+  })
+
+  it('shows the start of a text that matches early or only in the title', () => {
+    const text = `Unvarnished ${'😀 word '.repeat(100)}`
+    add([post('1', 'Walnut varnish', text)])
+    const start = Array.from(text).slice(0, 300).join('')
+    // "Unvarnished" does not begin with the word, so it is no match.
+    expect(store.search('varnish')[0].snippet).toBe(start)
+    expect(store.search('unvarnished walnut')[0].snippet).toBe(start)
+  })
+
+  it('describes a result', () => {
+    add([post('1', 'Rust <b>', 'Notes', Date.UTC(2016, 11, 31, 23)), post('2', 'Rust')])
+    const [dated, undated] = store.search('rust').sort((a, b) => a.url.localeCompare(b.url))
+    expect(dated).toEqual({
+      url: 'https://a.example/1',
+      title: 'Rust <b>',
+      snippet: 'Notes',
+      fullText: 'Notes',
+      kind: 'personal',
+      date: Date.UTC(2016, 11, 31, 23),
+      facts: ['Personal site', 'Published 2016'],
+      credit: { text: 'Small Web list', url: 'https://github.com/kagisearch/smallweb' },
+      siteLimit: 2
+    })
+    expect(undated).toMatchObject({ date: null, facts: ['Personal site'] })
+  })
+
+  it('gives at most 20 results, two from each site', () => {
+    const on = (host: string, n: number): Post => ({ ...post('', 'Rust'), url: `https://${host}/${n}` })
+    // One site's posts match best: the others are longer.
+    add(Array.from({ length: 20 }, (_, n) => on(n % 2 ? 'www.big.example' : 'big.example', n)))
+    expect(store.search('rust')).toHaveLength(2)
+    for (const feed of ['b', 'c']) {
+      const others = Array.from({ length: 15 }, (_, n) => on(`${feed}${n}.example`, n))
+      add(others.map((p) => ({ ...p, title: 'Rust on a small site' })), `https://${feed}.example/feed`)
+    }
+    const results = store.search('rust')
+    expect(results).toHaveLength(20)
+    expect(results.filter((r) => r.url.includes('big.example'))).toHaveLength(2)
+  })
+})
+
+describe('the file', () => {
+  it('keeps notes', () => {
+    expect(store.getMeta('list')).toBeNull()
+    store.setMeta('list', 'one')
+    store.setMeta('list', 'two')
+    reopen()
+    expect(store.getMeta('list')).toBe('two')
+  })
+
+  it('counts its size with the part not yet merged', () => {
+    add([post('1', 'Rust')])
+    const wal = statSync(`${file}-wal`).size
+    expect(wal).toBeGreaterThan(0)
+    expect(store.counts().bytes).toBe(statSync(file).size + wal)
+  })
+
+  const damage: [string, () => void][] = [
+    ['random bytes', () => writeFileSync(file, Buffer.from(Array.from({ length: 9000 }, (_, i) => (i * 7919) % 251)))],
+    ['a file cut short', () => truncateSync(file, 4096)],
+    ['another version', () => setVersion(99)],
+    ['a database of something else', () => setVersion(0)]
+  ]
+  function setVersion(version: number): void {
+    const db = new DatabaseSync(file)
+    db.exec(`PRAGMA user_version = ${version}`)
+    db.close()
+  }
+
+  it.each(damage)('starts again after %s', (_name, spoil) => {
+    add([post('1', 'Rust')])
+    store.close()
+    spoil()
+    writeFileSync(`${file}-wal`, 'left over')
+    writeFileSync(`${file}-shm`, 'left over')
+    store = IndexStore.open(file)
+    expect(store.counts()).toMatchObject({ feeds: 0, posts: 0 })
+    add([post('2', 'Rust')])
+    reopen()
+    expect(find('rust')).toEqual(['2'])
+  })
+
+  it('leaves a locked file alone', () => {
+    add([post('1', 'Rust')])
+    store.close()
+    const other = new DatabaseSync(file)
+    other.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE')
+    try {
+      expect(() => IndexStore.open(file)).toThrow(/locked/)
+    } finally {
+      other.close()
+    }
+    store = IndexStore.open(file)
+    expect(find('rust')).toEqual(['1'])
+  })
+
+  it('leaves alone what it cannot open', () => {
+    const taken = join(folder, 'taken')
+    mkdirSync(taken)
+    expect(() => IndexStore.open(taken)).toThrow()
+    expect(existsSync(taken)).toBe(true)
+  })
+
+  it('recognises damage found while running', () => {
+    add(Array.from({ length: 20 }, (_, i) => post(`${i}`, 'Rust', 'word '.repeat(300))))
+    store.close()
+    const bytes = readFileSync(file)
+    // The first page says what the file is, so it still opens.
+    writeFileSync(file, bytes.fill(0xff, 4096))
+    store = IndexStore.open(file)
+    let error: unknown
+    try {
+      store.search('rust')
+    } catch (caught) {
+      error = caught
+    }
+    expect(isDamaged(error)).toBe(true)
+    // What FTS5 reports for its own tables: SQLITE_CORRUPT_VTAB.
+    expect(isDamaged(Object.assign(new Error(), { errcode: 267 }))).toBe(true)
+    expect(isDamaged(Object.assign(new Error(), { errcode: 5 }))).toBe(false)
+    expect(isDamaged(new Error('database is locked'))).toBe(false)
+  })
+})

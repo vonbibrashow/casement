@@ -142,7 +142,7 @@ export const wordsToSend = (query: string): string =>
 
 // Chinese, Japanese and Thai are written without spaces between words.
 const SPACELESS_LETTER = '[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Thai}]'
-const SPACELESS = new RegExp(SPACELESS_LETTER, 'u')
+export const SPACELESS = new RegExp(SPACELESS_LETTER, 'u')
 const SPACELESS_RUNS = new RegExp(`(${SPACELESS_LETTER}+)`, 'u')
 
 // "what's" is read as "what" and "don't" as "dont", so no stray "s" or "t" is left to match.

@@ -7,10 +7,11 @@ export const TUNING = {
   perSource: 20,
   rankOffset: 10,
   minMatch: 0.6,
-  titleShare: 0.5, // of the match; the title and snippet together make up the rest
+  titleShare: 0.5, // of the match; the title and text together make up the rest
   beforeAi: Date.UTC(2022, 10, 30), // ChatGPT's release
   old: 1.2,
   discussion: 1.1,
+  personal: 1.3,
   boosted: 1.5
 }
 
@@ -36,6 +37,16 @@ function pageKey(address: string): string | null {
   return `${host}:${url.port}${url.pathname.replace(/\/$/, '')}?${query}`
 }
 
+/** How well a result fits the main words, 0 to 1. */
+export function matchOf(
+  words: string[],
+  { title, snippet, fullText = snippet }: Pick<SourceResult, 'title' | 'snippet' | 'fullText'>
+): number {
+  const inTitle = matchShare(words, title)
+  const inAll = matchShare(words, `${title} ${fullText}`)
+  return TUNING.titleShare * inTitle + (1 - TUNING.titleShare) * inAll
+}
+
 export function rank(
   query: string,
   lists: SourceResult[][],
@@ -54,14 +65,13 @@ export function rank(
       const boosted = matchesSite(site, prefs.boosted)
       if (matchesSite(site, prefs.blocked)) return
       if (!boosted && matchesSite(site, aiSites)) return
-      const inTitle = matchShare(words, source.title)
-      const inAll = matchShare(words, `${source.title} ${source.snippet}`)
-      const share = TUNING.titleShare * inTitle + (1 - TUNING.titleShare) * inAll
+      const share = matchOf(words, source)
       if (share < TUNING.minMatch) return
 
       let score = share / (TUNING.rankOffset + index + 1)
       if (source.date !== null && source.date < TUNING.beforeAi) score *= TUNING.old
       if (source.kind === 'discussion') score *= TUNING.discussion
+      if (source.kind === 'personal') score *= TUNING.personal
       if (boosted) score *= TUNING.boosted
 
       const result = { ...source, site, boosted }

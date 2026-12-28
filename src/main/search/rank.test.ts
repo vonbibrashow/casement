@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rank } from './rank'
+import { matchOf, rank } from './rank'
 import type { SitePrefs, SourceResult } from './types'
 
 const QUERY = 'sourdough starter'
@@ -29,6 +29,22 @@ const urls = (lists: SourceResult[][], prefs = NONE, ai = NO_AI): string[] =>
 
 const sites = (lists: SourceResult[][], prefs = NONE, ai = NO_AI): string[] =>
   rank(QUERY, lists, prefs, ai).map((r) => r.site)
+
+describe('matchOf', () => {
+  const words = ['sourdough', 'starter']
+
+  it('counts the title for half, and the title and snippet together for the other half', () => {
+    expect(matchOf(words, { title: 'Sourdough starter', snippet: '' })).toBe(1)
+    expect(matchOf(words, { title: 'Sourdough', snippet: 'My starter' })).toBe(0.75)
+    expect(matchOf(words, { title: 'Bread', snippet: 'My sourdough starter' })).toBe(0.5)
+  })
+
+  it('reads the full text instead of the snippet when there is one', () => {
+    const post = { title: 'Sourdough', snippet: 'My starter' }
+    expect(matchOf(words, { ...post, fullText: 'No match' })).toBe(0.5)
+    expect(matchOf(words, { ...post, snippet: 'No match', fullText: 'My starter' })).toBe(0.75)
+  })
+})
 
 describe('rank', () => {
   it('puts the first of each list before the second of any', () => {
@@ -74,6 +90,22 @@ describe('rank', () => {
     const inSnippet = result('https://snippet.example/', { title: 'Sourdough', snippet: 'My starter' })
     const inTitle = result('https://title.example/')
     expect(sites([[inSnippet, inTitle]])).toEqual(['title.example', 'snippet.example'])
+  })
+
+  it('judges a result by its full text', () => {
+    const post = { title: 'Sourdough', snippet: 'Day one' }
+    const found = result('https://found.example/', { ...post, fullText: 'Day one of my starter' })
+    expect(sites([[result('https://not.example/', post), found]])).toEqual(['found.example'])
+  })
+
+  it('lifts a personal site from rank 4 above rank 1, but not from rank 5', () => {
+    const personalAt = (place: number): string => {
+      const results = list('a', place)
+      results[place - 1].kind = 'personal'
+      return sites([results])[0]
+    }
+    expect(personalAt(4)).toBe('a4.example')
+    expect(personalAt(5)).toBe('a1.example')
   })
 
   it('drops a result with every word in the snippet but none in the title', () => {

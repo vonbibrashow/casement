@@ -1,0 +1,331 @@
+import { rmSync, statSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { hostOf } from '@shared/host'
+import { matchOf, TUNING } from '../rank'
+import { mainWords, SPACELESS } from '../text'
+import type { SourceResult } from '../types'
+import { choosePosts, type Post } from './feed'
+
+export interface FeedRow {
+  id: number
+  url: string
+  etag: string | null
+  lastModified: string | null
+  failures: number
+}
+
+export interface FeedVisit {
+  /** Left out, the stored one stays; null clears it. The same goes for lastModified. */
+  etag?: string | null
+  lastModified?: string | null
+  failures: number
+  /** When to visit again, epoch ms. */
+  nextAt: number
+}
+
+// Raise this with every change to the tables: an index of another version is built anew.
+const VERSION = 1
+const CANDIDATES = 60
+const RESULTS = 20
+const PER_SITE = 2
+const WORDS_SEARCHED = 6
+const SNIPPET_LENGTH = 300
+const SNIPPET_LEAD = 100
+
+// feeds.id is never reused, so a late save cannot land on another feed.
+// posts.position is the place in the feed: undated posts have nothing else to tell their age by.
+const SCHEMA = `
+  CREATE TABLE feeds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL UNIQUE,
+    etag TEXT,
+    last_modified TEXT,
+    failures INTEGER NOT NULL DEFAULT 0,
+    next_at INTEGER,
+    shuffle INTEGER NOT NULL DEFAULT (random())
+  );
+  CREATE INDEX feeds_next ON feeds (next_at, shuffle);
+  CREATE TABLE posts (
+    id INTEGER PRIMARY KEY,
+    feed_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    date INTEGER
+  );
+  CREATE INDEX posts_feed ON posts (feed_id);
+  CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE VIRTUAL TABLE words USING fts5(
+    title, body, content='', contentless_delete=1, tokenize='porter unicode61'
+  );
+  PRAGMA user_version = ${VERSION};
+`
+
+type StoredPost = Post & { id: number; position: number }
+
+class OtherVersion extends Error {}
+
+/** Whether SQLite says the file itself is broken, rather than busy or out of reach. */
+export function isDamaged(error: unknown): boolean {
+  const code = (error as { errcode?: number } | null)?.errcode ?? 0
+  // The low byte is the general kind: 11 is SQLITE_CORRUPT, 26 SQLITE_NOTADB.
+  return [11, 26].includes(code & 0xff)
+}
+
+function combinations(items: string[], size: number): string[][] {
+  if (size === 0) return [[]]
+  return items.flatMap((item, i) =>
+    combinations(items.slice(i + 1), size - 1).map((rest) => [item, ...rest])
+  )
+}
+
+const quote = (word: string): string => `"${word.replaceAll('"', '""')}"`
+
+/** The FTS5 search for posts with enough of the words, or null when there is nothing to look for. */
+function wordSearch(words: string[]): string | null {
+  const longest = words
+    .filter((word) => !SPACELESS.test(word))
+    .sort((a, b) => b.length - a.length)
+    .slice(0, WORDS_SEARCHED)
+  if (!longest.length) return null
+  // mainWords took an "s" off "class" and "pies", and what is left has another stem.
+  const terms = longest.map((word) =>
+    /(?:s|ie)$/.test(word) ? `(${quote(word)} OR ${quote(`${word}s`)})` : quote(word)
+  )
+  // Rounded first: a product a hair above a whole number would ask for one word too many.
+  const needed = Math.ceil(Number((TUNING.minMatch * terms.length).toFixed(6)))
+  return combinations(terms, needed)
+    .map((some) => `(${some.join(' AND ')})`)
+    .join(' OR ')
+}
+
+/** The start of the text, or the part around the first of the words when that is further on. */
+function excerpt(text: string, words: string[]): string {
+  // By code points, so a cut never leaves half of an emoji behind.
+  const points = Array.from(text)
+  const letter = '[\\p{L}\\p{M}\\p{N}+#]'
+  const patterns = words.map((word) => {
+    const literal = word.replaceAll('+', '\\+')
+    if (SPACELESS.test(word)) return literal
+    // As in matchShare: the beginning of a word, or all of it for a single letter.
+    return `(?<!${letter})${literal}${word.length === 1 ? `(?!${letter})` : ''}`
+  })
+  const match = new RegExp(patterns.join('|'), 'iu').exec(text)
+  const at = match ? Array.from(text.slice(0, match.index)).length : 0
+  if (at < SNIPPET_LENGTH - SNIPPET_LEAD) return points.slice(0, SNIPPET_LENGTH).join('')
+  // The lead starts at a whole word.
+  const lead = points.slice(at - SNIPPET_LEAD, at).join('').replace(/^\S*\s+/, '')
+  return `…${lead}${points.slice(at, at + SNIPPET_LENGTH - SNIPPET_LEAD - 1).join('')}`
+}
+
+function toResult({ url, title, text, date }: Post, words: string[]): SourceResult {
+  const facts = ['Personal site']
+  if (date !== null) facts.push(`Published ${new Date(date).getUTCFullYear()}`)
+  return {
+    url,
+    title,
+    snippet: excerpt(text, words),
+    fullText: text,
+    kind: 'personal',
+    date,
+    facts,
+    credit: { text: 'Small Web list', url: 'https://github.com/kagisearch/smallweb' },
+    siteLimit: PER_SITE
+  }
+}
+
+/** Posts of personal sites in one SQLite file. */
+export class IndexStore {
+  private readonly db: DatabaseSync
+
+  /** Replaces a damaged file or one of another version. Any other trouble throws. */
+  static open(file: string): IndexStore {
+    try {
+      return new IndexStore(file)
+    } catch (error) {
+      if (!isDamaged(error) && !(error instanceof OtherVersion)) throw error
+      for (const ending of ['', '-wal', '-shm']) rmSync(file + ending, { force: true })
+      return new IndexStore(file)
+    }
+  }
+
+  private constructor(private readonly file: string) {
+    this.db = new DatabaseSync(file)
+    try {
+      this.prepareFile()
+    } catch (error) {
+      // Windows does not delete an open file.
+      this.db.close()
+      throw error
+    }
+  }
+
+  private prepareFile(): void {
+    const { user_version: version } = this.db.prepare('PRAGMA user_version').get()!
+    const isNew = version === 0 && !this.db.prepare('SELECT 1 FROM sqlite_schema').get()
+    if (!isNew && version !== VERSION) throw new OtherVersion()
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
+    if (isNew) this.transaction(() => this.db.exec(SCHEMA))
+  }
+
+  private transaction(work: () => void): void {
+    this.db.exec('BEGIN')
+    try {
+      work()
+      this.db.exec('COMMIT')
+    } catch (error) {
+      // SQLite ends the transaction itself after some errors, such as a full disk.
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** Adds new feeds, and removes those not listed together with their posts. */
+  setFeeds(urls: string[]): void {
+    this.transaction(() => {
+      const listed = new Set(urls)
+      const add = this.db.prepare('INSERT OR IGNORE INTO feeds (url) VALUES (?)')
+      const dropWords = this.db.prepare(
+        'DELETE FROM words WHERE rowid IN (SELECT id FROM posts WHERE feed_id = ?)'
+      )
+      const dropPosts = this.db.prepare('DELETE FROM posts WHERE feed_id = ?')
+      const dropFeed = this.db.prepare('DELETE FROM feeds WHERE id = ?')
+      for (const { id, url } of this.db.prepare('SELECT id, url FROM feeds').all()) {
+        if (listed.has(url as string)) continue
+        for (const drop of [dropWords, dropPosts, dropFeed]) drop.run(id)
+      }
+      for (const url of listed) add.run(url)
+    })
+  }
+
+  /** A feed never visited, else the one due for longest, else null. */
+  nextFeed(now: number): FeedRow | null {
+    // Never visited is NULL, which sorts first.
+    const row = this.db
+      .prepare(
+        `SELECT id, url, etag, last_modified AS lastModified, failures FROM feeds
+         WHERE next_at IS NULL OR next_at <= ? ORDER BY next_at, shuffle LIMIT 1`
+      )
+      .get(now)
+    return (row as unknown as FeedRow | undefined) ?? null
+  }
+
+  /** Records a visit and adds its posts to the stored ones; null when it brought none to read. */
+  save(feedId: number, posts: Post[] | null, visit: FeedVisit): void {
+    this.transaction(() => {
+      const { changes } = this.db
+        .prepare('UPDATE feeds SET failures = ?, next_at = ? WHERE id = ?')
+        .run(visit.failures, visit.nextAt, feedId)
+      // The feed can leave the list while it is being fetched.
+      if (!changes) return
+      if (visit.etag !== undefined) {
+        this.db.prepare('UPDATE feeds SET etag = ? WHERE id = ?').run(visit.etag, feedId)
+      }
+      if (visit.lastModified !== undefined) {
+        this.db
+          .prepare('UPDATE feeds SET last_modified = ? WHERE id = ?')
+          .run(visit.lastModified, feedId)
+      }
+      if (posts) this.savePosts(feedId, posts)
+    })
+  }
+
+  private savePosts(feedId: number, posts: Post[]): void {
+    const insert = this.db.prepare(
+      'INSERT INTO posts (feed_id, position, url, title, text, date) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    const update = this.db.prepare(
+      'UPDATE posts SET position = ?, title = ?, text = ?, date = ? WHERE id = ?'
+    )
+    const remove = this.db.prepare('DELETE FROM posts WHERE id = ?')
+    const addWords = this.db.prepare('INSERT INTO words (rowid, title, body) VALUES (?, ?, ?)')
+    const removeWords = this.db.prepare('DELETE FROM words WHERE rowid = ?')
+
+    const stored = this.db
+      .prepare(
+        'SELECT id, position, url, title, text, date FROM posts WHERE feed_id = ? ORDER BY position'
+      )
+      .all(feedId) as unknown as StoredPost[]
+    const leftOver = new Map(stored.map((post) => [post.url, post]))
+    const inFeed = new Set(posts.map((post) => post.url))
+    const kept = choosePosts([...posts, ...stored.filter((post) => !inFeed.has(post.url))])
+
+    kept.forEach(({ url, title, text, date }, position) => {
+      const old = leftOver.get(url)
+      leftOver.delete(url)
+      if (!old) {
+        const { lastInsertRowid } = insert.run(feedId, position, url, title, text, date)
+        addWords.run(lastInsertRowid, title, text)
+        return
+      }
+      const sameWords = old.title === title && old.text === text
+      if (sameWords && old.date === date && old.position === position) return
+      update.run(position, title, text, date, old.id)
+      if (sameWords) return
+      removeWords.run(old.id)
+      addWords.run(old.id, title, text)
+    })
+    for (const { id } of leftOver.values()) {
+      remove.run(id)
+      removeWords.run(id)
+    }
+  }
+
+  /** The best 20 posts, at most two from one site. */
+  search(query: string): SourceResult[] {
+    const words = mainWords(query)
+    const match = wordSearch(words)
+    if (!match) return []
+    // The posts are read last: their texts are most of the file.
+    const candidates = this.db
+      .prepare(
+        `SELECT url, title, text, date FROM (
+           SELECT rowid AS found, bm25(words, 4, 1) AS score FROM words
+           WHERE words MATCH ? ORDER BY score LIMIT ${CANDIDATES}
+         ) JOIN posts ON posts.id = found ORDER BY score`
+      )
+      .all(match) as unknown as Post[]
+
+    const results: SourceResult[] = []
+    const seen = new Set<string>()
+    const perSite = new Map<string, number>()
+    for (const post of candidates) {
+      const site = hostOf(post.url)
+      const taken = perSite.get(site) ?? 0
+      // Two feeds of one site can hold the same post.
+      if (taken === PER_SITE || seen.has(post.url)) continue
+      const result = toResult(post, words)
+      if (matchOf(words, result) < TUNING.minMatch) continue
+      seen.add(post.url)
+      perSite.set(site, taken + 1)
+      if (results.push(result) === RESULTS) break
+    }
+    return results
+  }
+
+  /** visited: feeds tried at least once. bytes: the size on disk. */
+  counts(): { feeds: number; visited: number; posts: number; bytes: number } {
+    const row = this.db
+      .prepare(
+        `SELECT count(*) AS feeds, count(next_at) AS visited,
+           (SELECT count(*) FROM posts) AS posts FROM feeds`
+      )
+      .get() as { feeds: number; visited: number; posts: number }
+    const size = (path: string): number => statSync(path, { throwIfNoEntry: false })?.size ?? 0
+    return { ...row, bytes: size(this.file) + size(`${this.file}-wal`) }
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key)
+    return (row?.value as string | undefined) ?? null
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}

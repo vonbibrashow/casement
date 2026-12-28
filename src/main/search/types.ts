@@ -3,8 +3,10 @@ export interface SourceResult {
   /** Plain text, like the snippet: whoever shows it must escape it. */
   title: string
   snippet: string
+  /** What to judge the match by when it is more than the snippet. Never shown. */
+  fullText?: string
   /** 'discussion' means it has replies. */
-  kind: 'discussion' | 'link'
+  kind: 'discussion' | 'link' | 'personal'
   /** Epoch ms. */
   date: number | null
   /** Shown under the result, e.g. ['Asked 2017', '2 answers']. */
