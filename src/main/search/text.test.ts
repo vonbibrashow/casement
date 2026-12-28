@@ -26,9 +26,28 @@ describe('toPlainText', () => {
     expect(toPlainText('one<script type="x">if (a < b) go()</script>two')).toBe('one two')
     expect(toPlainText('one<STYLE>p > a { color: red }</Style >two')).toBe('one two')
     expect(toPlainText('<script>a()</script>mid<script>b()</script>')).toBe('mid')
-    expect(toPlainText('one<script>cut off in the mid')).toBe('one')
+    expect(toPlainText('How <script> tags work')).toBe('How tags work')
+    expect(toPlainText('<script>one<style>p{}</style>two')).toBe('one two')
+    expect(toPlainText('<script>a("<style>")</script>kept</style>')).toBe('kept')
+    expect(toPlainText('<script-loader>x</script-loader>')).toBe('x')
     expect(toPlainText('&lt;style&gt; is a tag')).toBe('<style> is a tag')
   })
+
+  it('knows the HTML entities, minding their case', () => {
+    expect(toPlainText('Caf&eacute; &Eacute;t&eacute; &frac12; &euro;')).toBe('Café Été ½ €')
+    expect(toPlainText('&lol; &EACUTE; &toString;')).toBe('&lol; &EACUTE; &toString;')
+  })
+
+  it.each(['<a ', '<script ', '<script>', '<style>', '<!'])(
+    'stays quick on %j repeated',
+    (piece) => {
+      const hostile = piece.repeat(Math.ceil(300_000 / piece.length))
+      const start = performance.now()
+      toPlainText(hostile)
+      expect(performance.now() - start).toBeLessThan(3000)
+    },
+    60_000
+  )
 
   it('keeps a bare less-than sign', () => {
     expect(toPlainText('1 < 2 > 0')).toBe('1 < 2 > 0')

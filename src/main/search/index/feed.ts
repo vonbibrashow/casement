@@ -9,9 +9,17 @@ export interface Post {
 }
 
 const TEXT_LENGTH = 1500
+const TITLE_LENGTH = 300
+// HTML past this is not read: the text kept needs far less, and one field can be 5 MB.
+const HTML_LENGTH = 100_000
 const EACH_END = 10
 const DAY_MS = 24 * 60 * 60 * 1000
 const ROOTS = new Set(['rss', 'feed', 'rdf:rdf'])
+const BYTE_ORDER_MARKS: [string, number[]][] = [
+  ['utf-8', [0xef, 0xbb, 0xbf]],
+  ['utf-16le', [0xff, 0xfe]],
+  ['utf-16be', [0xfe, 0xff]]
+]
 
 /** The text of each element directly inside one item or entry. */
 type Fields = Map<string, string>
@@ -19,6 +27,7 @@ type Fields = Map<string, string>
 function decode(body: Uint8Array, contentType: string): string {
   const declared = new TextDecoder('latin1').decode(body.subarray(0, 200))
   const name =
+    BYTE_ORDER_MARKS.find(([, mark]) => mark.every((byte, i) => body[i] === byte))?.[0] ??
     /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1] ??
     /^[^>]*?\bencoding\s*=\s*["']([\w.:-]+)/i.exec(declared)?.[1]
   try {
@@ -37,7 +46,7 @@ function entries(xml: string): Fields[] {
   let root = ''
   let depth = 0
   let entry: { depth: number; fields: Fields } | null = null
-  let field: { name: string; depth: number; value: string; xhtml: boolean } | null = null
+  let field: { name: string; depth: number; value: string; literal: boolean } | null = null
 
   const add = (name: string, value: string) => {
     if (!entry!.fields.get(name)) entry!.fields.set(name, value)
@@ -60,13 +69,17 @@ function entries(xml: string): Fields[] {
     else if (name === 'link' && root === 'feed') {
       if ((attributes.rel ?? 'alternate') === 'alternate') add(name, attributes.href ?? '')
     } else if (name !== 'guid' || attributes.ispermalink?.toLowerCase() !== 'false') {
-      field = { name, depth, value: '', xhtml: attributes.type === 'xhtml' }
+      const type = attributes.type?.toLowerCase()
+      // An Atom title is meant as written unless it says it is HTML.
+      const plainTitle =
+        root === 'feed' && name === 'title' && type !== 'html' && type !== 'text/html'
+      field = { name, depth, value: '', literal: plainTitle || type === 'xhtml' }
     }
   }
-  // XHTML text is what the reader sees, so it is escaped to get through toPlainText unharmed.
-  // Other text is HTML or plain already.
+  // Literal text (XHTML, plain Atom titles) is what the reader sees, so it is escaped to get
+  // through toPlainText unharmed. Other text is HTML, or a title that may be.
   parser.ontext = parser.oncdata = (text) => {
-    if (field) field.value += field.xhtml ? escapeHtml(text) : text
+    if (field) field.value += field.literal ? escapeHtml(text) : text
   }
   parser.onclosetag = (name) => {
     if (field && depth === field.depth) {
@@ -94,22 +107,30 @@ function webAddress(address: string, base: string): string | null {
   }
 }
 
+// By code points, so a cut never leaves half of an emoji behind.
+const cut = (text: string, length: number): string => Array.from(text).slice(0, length).join('')
+
 function post(fields: Fields, feedUrl: string, now: number): Post[] {
   const raw = (name: string): string => fields.get(name)?.trim() ?? ''
-  const plain = (name: string): string => toPlainText(raw(name))
+  const plain = (name: string): string => {
+    const html = raw(name)
+    if (html.length <= HTML_LENGTH) return toPlainText(html)
+    // A tag cut in half would show as text.
+    return toPlainText(html.slice(0, HTML_LENGTH).replace(/<[^<>]*$/, ''))
+  }
 
   const guid = /^https?:\/\//i.test(raw('guid')) ? raw('guid') : ''
   const url = webAddress(raw('link') || guid, feedUrl)
-  if (!url) return []
+  const title = cut(plain('title'), TITLE_LENGTH)
+  if (!url || !title) return []
   const text =
     plain('content:encoded') || plain('content') || plain('summary') || plain('description')
   const date = Date.parse(raw('published') || raw('pubdate') || raw('dc:date') || raw('updated'))
   return [
     {
       url,
-      title: plain('title'),
-      // By code points, so a cut never leaves half of an emoji behind.
-      text: Array.from(text).slice(0, TEXT_LENGTH).join(''),
+      title,
+      text: cut(text, TEXT_LENGTH),
       date: date <= now + DAY_MS ? date : null
     }
   ]

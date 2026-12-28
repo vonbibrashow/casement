@@ -11,10 +11,11 @@ const read = (xml: string, contentType = 'application/xml'): Post[] =>
 const rss = (items: string): string =>
   `<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title><link>https://a.example/</link>${items}</channel></rss>`
 
-const item = (inner: string): string => rss(`<item>${inner}</item>`)
+// Posts without a title are dropped, so one follows; a title in `inner` comes first and wins.
+const item = (inner: string): string => rss(`<item>${inner}<title>T</title></item>`)
 
 const atom = (entry: string): string =>
-  `<feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title><link href="https://a.example/"/><entry>${entry}</entry></feed>`
+  `<feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title><link href="https://a.example/"/><entry>${entry}<title>T</title></entry></feed>`
 
 const LINK = '<link>https://a.example/1</link>'
 
@@ -61,6 +62,77 @@ describe('readFeed', () => {
       `<link href="/1"/><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Fry <em>th</em>em</p><p>a &lt;br&gt; tag &amp;amp; more</p><script>go()</script><style>p{}</style><br/></div></content>`
     )
     expect(read(xml)[0].text).toBe('Fry them a <br> tag &amp; more')
+  })
+
+  it('reads prefixed XHTML elements', () => {
+    const xml = atom(
+      '<link href="/1"/><content type="xhtml"><x:div xmlns:x="http://www.w3.org/1999/xhtml"><x:p>Fry <x:em>th</x:em>em</x:p><x:p>all</x:p></x:div></content>'
+    )
+    expect(read(xml)[0].text).toBe('Fry them all')
+  })
+
+  it.each(['', ' type="text"'])('takes an Atom title%s as it is written', (type) => {
+    const title = `<title${type}>Vec&lt;String&gt; and &lt;script&gt; tags &amp;amp; more</title>`
+    expect(read(atom(`<link href="/1"/>${title}`))[0].title).toBe(
+      'Vec<String> and <script> tags &amp; more'
+    )
+    const cdata = `<title${type}><![CDATA[a <b>  c]]></title>`
+    expect(read(atom(`<link href="/1"/>${cdata}`))[0].title).toBe('a <b> c')
+  })
+
+  it.each(['html', 'text/html', 'xhtml'])('reads an Atom title of type %s as markup', (type) => {
+    const body = type === 'xhtml' ? '<div>Fry <em>th</em>em</div>' : 'Fry &lt;em&gt;th&lt;/em&gt;em'
+    expect(read(atom(`<link href="/1"/><title type="${type}">${body}</title>`))[0].title).toBe(
+      'Fry them'
+    )
+  })
+
+  it('reads an Atom body without a type as HTML', () => {
+    const xml = atom('<link href="/1"/><content>&lt;p&gt;Fry&lt;/p&gt;</content>')
+    expect(read(xml)[0].text).toBe('Fry')
+  })
+
+  it('keeps the words around an unclosed script in a title', () => {
+    expect(read(item(`<title>How &lt;script&gt; tags work</title>${LINK}`))[0].title).toBe(
+      'How tags work'
+    )
+  })
+
+  it('drops a post whose title is empty after cleaning', () => {
+    expect(read(rss(`<item>${LINK}</item>`))).toEqual([])
+    expect(read(rss(`<item><title> &lt;br&gt; </title>${LINK}</item>`))).toEqual([])
+  })
+
+  it('cuts the title at 300 characters without splitting an emoji', () => {
+    const title = 'a'.repeat(299) + '😀😀'
+    expect(read(item(`<title>${title}</title>${LINK}`))[0].title).toBe('a'.repeat(299) + '😀')
+  })
+
+  it('does not show a tag that the length limit cut in half', () => {
+    const image = `<![CDATA[Look <img src="data:${'A'.repeat(200_000)}">]]>`
+    expect(read(item(`${LINK}<description>${image}</description>`))[0].text).toBe('Look')
+  })
+
+  it.each(['<a ', '<script ', '<script>', '<!'])(
+    'reads 5 MB of %j quickly',
+    (piece) => {
+      const hostile = piece.repeat(Math.ceil(5_000_000 / piece.length))
+      const xml = item(`${LINK}<description><![CDATA[${hostile}]]></description>`)
+      const start = performance.now()
+      expect(read(xml)).toHaveLength(1)
+      expect(performance.now() - start).toBeLessThan(3000)
+    },
+    60_000
+  )
+
+  it.each([
+    ['UTF-8', [0xef, 0xbb, 0xbf], (xml: string) => Buffer.from(xml, 'utf8')],
+    ['UTF-16LE', [0xff, 0xfe], (xml: string) => Buffer.from(xml, 'utf16le')],
+    ['UTF-16BE', [0xfe, 0xff], (xml: string) => Buffer.from(xml, 'utf16le').swap16()]
+  ])('lets a %s byte-order mark outrank the declared name', (_name, mark, encode) => {
+    const xml = `<?xml version="1.0" encoding="ISO-8859-1"?><rss><channel><item><title>Café</title>${LINK}</item></channel></rss>`
+    const body = Buffer.concat([Buffer.from(mark), encode(xml)])
+    expect(readFeed(body, 'text/xml; charset=ISO-8859-1', FEED, NOW)[0]?.title).toBe('Café')
   })
 
   it('prefers the full text to a summary', () => {
@@ -134,7 +206,9 @@ describe('readFeed', () => {
 
   it('keeps the posts before a cut', () => {
     const whole = rss(
-      `<item>${LINK}</item><item><link>https://a.example/2</link></item><item><link>https://a.example/3</link></item>`
+      ['1', '2', '3']
+        .map((n) => `<item><title>${n}</title><link>https://a.example/${n}</link></item>`)
+        .join('')
     )
     const cut = whole.slice(0, whole.indexOf('/3</link>'))
     expect(read(cut).map((post) => post.url)).toEqual(['https://a.example/1', 'https://a.example/2'])
@@ -180,6 +254,11 @@ describe('choosePosts', () => {
     const posts = [...range(1, 20).map((n) => post(n)), post(20), post(21)]
     expect(numbers(choosePosts(posts))).toEqual([...range(1, 10), ...range(12, 21)])
     expect(choosePosts([post(1), post(1)])).toHaveLength(1)
+  })
+
+  it('keeps the last copy of a repeated address', () => {
+    const later = { ...post(1), title: 'later' }
+    expect(choosePosts([post(1), post(2), later])).toEqual([later, post(2)])
   })
 
   it('takes undated posts to be in feed order, newest first', () => {

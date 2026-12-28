@@ -1,38 +1,51 @@
-const NAMED: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  hellip: '…',
-  ndash: '–',
-  mdash: '—',
-  lsquo: '‘',
-  rsquo: '’',
-  ldquo: '“',
-  rdquo: '”'
-}
+import sax from 'sax'
+
+// Exported by sax, though its types only mention the copy each parser holds.
+const { ENTITIES } = sax as unknown as { ENTITIES: Record<string, string> }
 
 function decodeEntity(entity: string, name: string): string {
-  if (name[0] !== '#') return Object.hasOwn(NAMED, name) ? NAMED[name] : entity
+  // The HTML entities by their exact names: &Eacute; and &eacute; are different letters.
+  if (name[0] !== '#') return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : entity
   const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1))
   // Source text is untrusted: fromCodePoint throws past the last code point.
   const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
   return valid ? String.fromCodePoint(code) : '\ufffd'
 }
 
+// No tag pattern here reaches past a "<": over many unclosed tags that would take hours.
+const CODE_TAG = /<(\/?)(script|style)(?=[\s/>])[^<>]*>/gi
+
+/** Cuts out scripts and styles. One that is never closed is left as an ordinary tag. */
+function dropCode(html: string): string {
+  const tags = [...html.matchAll(CODE_TAG)]
+  // Noted first, so that each opening need not search the rest of the text for its end.
+  const lastClose: Record<string, number> = {}
+  for (const tag of tags) if (tag[1]) lastClose[tag[2].toLowerCase()] = tag.index
+  let kept = ''
+  let from = 0
+  let inside = ''
+  for (const tag of tags) {
+    const name = tag[2].toLowerCase()
+    if (!inside && !tag[1] && lastClose[name] > tag.index) {
+      inside = name
+      kept += `${html.slice(from, tag.index)} `
+    } else if (inside === name && tag[1]) {
+      inside = ''
+      from = tag.index + tag[0].length
+    }
+  }
+  return kept + html.slice(from)
+}
+
 export function toPlainText(html: string): string {
   return (
-    html
-      // Their contents are code, not words. One left open runs to the end, as in a browser.
-      .replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+    dropCode(html)
       // Inline tags can sit inside a word; every other tag separates words.
-      .replace(/<\/?(?:a|b|i|u|s|em|strong|code|span|sub|sup)\b[^>]*>/gi, '')
+      .replace(/<\/?(?:a|b|i|u|s|em|strong|code|span|sub|sup)\b[^<>]*>/gi, '')
       // A tag starts with a letter, so "1 < 2" is left alone.
-      .replace(/<[a-z!/][^>]*>/gi, ' ')
+      .replace(/<[a-z!/][^<>]*>/gi, ' ')
       // After the tags, and in one pass, so escaped markup stays visible as text.
-      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, decodeEntity)
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, decodeEntity)
       .replace(/\s+/g, ' ')
       .trim()
   )
