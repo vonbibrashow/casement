@@ -32,14 +32,15 @@ const MIN_FREE_BYTES = 2 * GB
 
 const LIST_AGAIN = 7 * DAY
 const LIST_TIME_LIMIT = MINUTE
-// A shorter one is not the list, but perhaps the sign-in page of a Wi-Fi network.
+// A shorter one is not the list, or not all of it.
 const SHORTEST_LIST = 20_000
 
-const OFFLINE_SITES = 5
+const DOUBTFUL_SITES = 5
 const PROBE_AGAIN = 15 * MINUTE
 
 // In the store's meta.
 const LIST_DUE = 'listDueAt'
+const LIST_PAUSED = 'listPausedUntil'
 const LIST_ETAG = 'listEtag'
 const DAY_COUNT = 'dayCount'
 
@@ -69,8 +70,10 @@ export class Crawler {
   private restUntil = 0
   /** Set while the computer seems to be offline. */
   private probeAt: number | null = null
-  /** Feeds in a row that gave no answer, while it is unknown whose fault that is. */
-  private unanswered: { feed: FeedRow; at: number }[] = []
+  /** Whether the list is the next to be asked while offline. It takes turns with the feeds. */
+  private listsTurn = false
+  /** Visits that failed since the connection last proved to work, so perhaps not the sites' fault. */
+  private failed: { feed: FeedRow; at: number }[] = []
 
   constructor(private readonly deps: CrawlerDeps) {}
 
@@ -85,9 +88,14 @@ export class Crawler {
     this.running = run
     this.perDay = perDay
     clearTimeout(this.timer)
-    if (!run) this.setStopped(null)
     // A request under way goes on to the next step itself.
-    else if (!this.requesting) this.stepIn(0)
+    if (run && !this.requesting) this.stepIn(0)
+    if (run) return
+    try {
+      this.setStopped(null)
+    } catch (error) {
+      this.fail(error)
+    }
   }
 
   private stepIn(ms: number): void {
@@ -109,57 +117,89 @@ export class Crawler {
   }
 
   private async step(): Promise<void> {
+    this.timer = undefined
     try {
       const rest = this.restUntil - performance.now()
       if (rest > 0) return this.stepIn(rest)
       const request = this.nextRequest()
       if (!request) return
+      if (this.probeAt === null) this.setStopped(null)
+      // onChange may have configured this anew, which also sets the timer for the next step.
+      if (!this.running || this.timer) return
 
       this.requesting = true
-      if (this.probeAt === null) this.setStopped(null)
       await request()
       this.requesting = false
+      if (this.probeAt !== null) this.probeAt = performance.now() + PROBE_AGAIN
+      if (this.broken) return
       if (this.running) this.stepIn(SPACING)
       this.deps.onChange()
     } catch (error) {
-      this.broken = true
-      clearTimeout(this.timer)
-      // Without onChange, whose listener would ask the broken store for its counts.
-      this.reason = null
-      this.deps.onError(error)
+      this.fail(error)
     }
+  }
+
+  private fail(error: unknown): void {
+    if (this.broken) return
+    this.broken = true
+    clearTimeout(this.timer)
+    // Without onChange, whose listener would ask the broken store for its counts.
+    this.reason = null
+    this.deps.onError(error)
   }
 
   /** What to ask for now. When that is nothing, sets the reason and the next look. */
   private nextRequest(): (() => Promise<void>) | null {
-    const { store, freeBytes } = this.deps
+    const { store } = this.deps
     const now = this.deps.now()
     const { feeds, bytes } = store.counts()
     if (bytes >= MAX_INDEX_BYTES) return this.stop('index-full')
-    if (freeBytes() < MIN_FREE_BYTES) return this.stop('drive-full')
+    if (!this.driveHasRoom()) return this.stop('drive-full')
 
-    const untilProbe = (this.probeAt ?? 0) - performance.now()
-    if (untilProbe > 0) return this.stop('offline', untilProbe)
-
-    // Later than any wait there is means that the clock was wrong. A day of play allows for
-    // small corrections.
-    const listDue = Number(store.getMeta(LIST_DUE))
-    if (!(listDue > now && listDue <= now + LIST_AGAIN + DAY)) {
-      return () => this.refreshList(feeds > 0)
+    const askList = (): Promise<void> => this.refreshList(feeds > 0)
+    const mayAskList = !this.isAhead(LIST_PAUSED, now)
+    const listIsDue = mayAskList && !this.isAhead(LIST_DUE, now)
+    if (this.inDoubt()) {
+      if (mayAskList) return askList
+      this.goOffline()
     }
+    if (this.probeAt !== null) {
+      const wait = this.probeAt - performance.now()
+      if (wait > 0) return this.stop('offline', wait)
+      if (mayAskList && this.listsTurn) return askList
+    } else if (listIsDue && !this.failed.length) return askList
     if (!feeds) return this.stop('no-list')
 
     const count = this.countToday(now)
     // Written this way round, a limit that is no number stops it too.
-    if (!(count < this.perDay)) {
-      return this.stop('daily-limit', Math.min(CHECK_AGAIN, untilTomorrow(now)))
+    const mayVisit = count < this.perDay
+    const feed = mayVisit ? store.nextFeed(now) : null
+    if (feed) {
+      return () => {
+        this.saveCount(now, count + 1)
+        return this.visit(feed)
+      }
     }
-    const feed = store.nextFeed(now)
-    if (!feed) return this.stop('up-to-date')
-    return () => {
-      this.saveCount(now, count + 1)
-      return this.visit(feed)
+    // It waited for the feeds to tell whether the connection works.
+    if (listIsDue) return askList
+    if (mayVisit) return this.stop('up-to-date')
+    return this.stop('daily-limit', Math.min(CHECK_AGAIN, untilTomorrow(now)))
+  }
+
+  private driveHasRoom(): boolean {
+    try {
+      return this.deps.freeBytes() >= MIN_FREE_BYTES
+    } catch {
+      return false
     }
+  }
+
+  /** Whether a time of the list is still to come. */
+  private isAhead(key: string, now: number): boolean {
+    const time = Number(this.deps.store.getMeta(key))
+    // Later than any wait there is means that the clock was wrong. A day of play allows for
+    // small corrections.
+    return time > now && time <= now + LIST_AGAIN + DAY
   }
 
   private countToday(now: number): number {
@@ -185,28 +225,34 @@ export class Crawler {
     }
   }
 
-  /** Not counted as one of the day's feeds. */
+  /** Not counted as one of the day's feeds. Also shows whether the connection works. */
   private async refreshList(hasList: boolean): Promise<void> {
     const { store, now } = this.deps
     const reply = await this.fetch(SITE_LIST_URL, {
       etag: store.getMeta(LIST_ETAG),
       timeLimitMs: LIST_TIME_LIMIT
     })
-    if (reply.kind !== 'failed' || !reply.network) this.connectionWorks()
+    this.listsTurn = false
+    const setTime = (key: string, wait: number): void => store.setMeta(key, String(now() + wait))
+    const retry = hasList ? DAY : HOUR
 
-    let wait = hasList ? DAY : HOUR
-    if (reply.kind === 'unchanged') wait = LIST_AGAIN
-    else if (reply.kind === 'slow-down' && reply.retryAfterMs) {
-      wait = between(HOUR, reply.retryAfterMs, LIST_AGAIN)
-    } else if (reply.kind === 'ok') {
-      const urls = parseSiteList(reply.body.toString())
-      if (urls.length >= SHORTEST_LIST) {
+    if (reply.kind === 'slow-down') {
+      this.connectionWorks()
+      const asked = reply.retryAfterMs
+      return setTime(LIST_PAUSED, asked ? between(HOUR, asked, LIST_AGAIN) : retry)
+    }
+    const urls = reply.kind === 'ok' ? parseSiteList(reply.body.toString()) : []
+    if (reply.kind === 'unchanged' || urls.length >= SHORTEST_LIST) {
+      this.connectionWorks()
+      if (reply.kind === 'ok') {
         store.setFeeds(urls)
         store.setMeta(LIST_ETAG, reply.etag ?? '')
-        wait = LIST_AGAIN
       }
+      return setTime(LIST_DUE, LIST_AGAIN)
     }
-    store.setMeta(LIST_DUE, String(now() + wait))
+    // A list that was due stays due, for when the connection is back.
+    if (this.probeAt !== null || this.inDoubt()) this.goOffline()
+    else setTime(LIST_DUE, retry)
   }
 
   private async visit(feed: FeedRow): Promise<void> {
@@ -214,24 +260,34 @@ export class Crawler {
     const { id, url, etag, lastModified, failures } = feed
     const reply = await this.fetch(url, { etag, lastModified })
     const now = this.deps.now()
-    if (reply.kind === 'failed' && reply.network) return this.noAnswer(feed, now)
-    this.connectionWorks()
+    this.listsTurn = true
 
-    if (reply.kind === 'failed') return this.saveFailure(feed, now)
+    if (reply.kind === 'failed') {
+      // Put off without a failure, so that the next feed gets its turn.
+      store.save(id, null, { failures, nextAt: now + DAY })
+      if (this.probeAt === null) this.failed.push({ feed, at: now })
+      return
+    }
     if (reply.kind === 'unchanged') {
+      this.connectionWorks()
       return store.save(id, null, { failures: 0, nextAt: now + VISIT_AGAIN })
     }
     if (reply.kind === 'slow-down') {
+      this.connectionWorks()
       const asked = reply.retryAfterMs
       const wait = Number.isFinite(asked) ? between(HOUR, asked!, VISIT_AGAIN) : DAY
       return store.save(id, null, { failures, nextAt: now + wait })
     }
+    // Answered, so an earlier failure must not be saved over this visit later.
+    this.failed = this.failed.filter((earlier) => earlier.feed.id !== id)
     let posts: Post[]
     try {
       posts = readFeed(reply.body, reply.contentType, reply.finalUrl, now)
     } catch {
       return this.saveFailure(feed, now)
     }
+    // Without posts it may be the sign-in page of a Wi-Fi network.
+    if (posts.length) this.connectionWorks()
     store.save(id, posts, {
       etag: reply.etag,
       lastModified: reply.lastModified,
@@ -246,23 +302,20 @@ export class Crawler {
     this.deps.store.save(id, null, { failures: failures + 1, nextAt })
   }
 
-  /** The site may be gone or this computer offline: five sites in a row mean the latter. */
-  private noAnswer(feed: FeedRow, at: number): void {
-    // Put off without a failure, so that the next feed gets its turn.
-    this.deps.store.save(feed.id, null, { failures: feed.failures, nextAt: at + DAY })
-    if (this.probeAt === null) {
-      this.unanswered.push({ feed, at })
-      const sites = new Set(this.unanswered.map((earlier) => hostOf(earlier.feed.url)))
-      if (sites.size < OFFLINE_SITES) return
-      this.unanswered = []
-    }
+  /** Whether so many sites failed in a row that the connection has to be checked. */
+  private inDoubt(): boolean {
+    return new Set(this.failed.map(({ feed }) => hostOf(feed.url))).size >= DOUBTFUL_SITES
+  }
+
+  private goOffline(): void {
+    this.failed = []
     this.probeAt = performance.now() + PROBE_AGAIN
   }
 
-  /** Something answered, so the sites that did not are at fault themselves. */
+  /** Told by a real reply of the list or of a feed: the sites that failed did so themselves. */
   private connectionWorks(): void {
     this.probeAt = null
-    for (const { feed, at } of this.unanswered) this.saveFailure(feed, at)
-    this.unanswered = []
+    for (const { feed, at } of this.failed) this.saveFailure(feed, at)
+    this.failed = []
   }
 }

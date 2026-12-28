@@ -81,7 +81,11 @@ function create(): Crawler {
       }
     },
     now: Date.now,
-    freeBytes: () => free,
+    freeBytes: () => {
+      // The drive does not say.
+      if (Number.isNaN(free)) throw new Error('EIO')
+      return free
+    },
     onChange,
     onError
   })
@@ -322,12 +326,13 @@ describe('visits', () => {
     expect(failures()).toEqual([0])
   })
 
-  it('after failures wait 1, 2, 4 and 8 days, then 30', async () => {
-    store.setFeeds(addresses(1))
-    answer = () => BROKEN
+  it.each([DEAD, BROKEN])('after failures like %o wait 1, 2, 4 and 8 days, then 30', async (failure) => {
+    store.setFeeds(addresses(2))
+    // The other site shows that the connection works.
+    answer = (url) => (url.includes('a0') ? failure : { kind: 'slow-down', retryAfterMs: HOUR })
     run()
     await pass(80 * DAY)
-    const at = feedRequests().map((request) => request.at)
+    const at = requests.filter(({ url }) => url.includes('a0')).map((request) => request.at)
     const days = at.slice(1).map((time, i) => Math.round((time - at[i]) / DAY))
     expect(days).toEqual([1, 2, 4, 8, 30, 30])
   })
@@ -389,65 +394,157 @@ describe('visits', () => {
 })
 
 describe('the connection', () => {
-  it('counts as lost after five sites in a row, none of which has failed', async () => {
-    store.setFeeds(addresses(20))
-    answer = () => DEAD
-    run()
-    await pass(9 * SECOND)
-    expect(feedRequests()).toHaveLength(4)
-    expect(crawler.stopped).toBeNull()
-    await pass(4 * SECOND)
-    expect(feedRequests()).toHaveLength(5)
-    expect(crawler.stopped).toBe('offline')
+  const LIST = 'list'
+  const SITE = 'site'
+  const order = (from = 0): string[] =>
+    requests.slice(from).map(({ url }) => (url === SITE_LIST_URL ? LIST : SITE))
+  const lost = (kind: 'dead' | 'sign-in page'): void => {
+    list = answer = () => (kind === 'dead' ? DEAD : BROKEN)
+  }
 
+  /** Five sites and then the list give no proof: offline from the 14th second on. */
+  async function goOffline(): Promise<void> {
+    run()
+    await pass(SECOND)
+    lost('dead')
+    await pass(13 * SECOND)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST])
+    expect(crawler.stopped).toBe('offline')
+  }
+
+  it.each([DEAD, BROKEN])('asks for the list after five sites fail with %o', async (failure) => {
+    store.setFeeds(addresses(12))
+    list = () => ok(siteList(20_000, 'a'), { etag: '"v1"' } as Partial<FetchResult>)
+    answer = () => failure
+    const seen = new Set<unknown>()
+    onChange.mockImplementation(() => void seen.add(crawler.stopped))
+    run()
+    await pass(SECOND)
+    list = () => UNCHANGED
+    await pass(10 * SECOND)
+    expect(failures().filter(Boolean)).toHaveLength(0)
+    await pass(2 * SECOND)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST])
+    expect(requests[6].options.etag).toBe('"v1"')
+    const failed = rows().filter((row) => row.failures === 1)
+    expect(failed).toHaveLength(5)
+    // Counted from when they failed.
+    const times = requests.slice(1, 6).map(({ at }) => at - requests[0].at + NOON + DAY)
+    expect(failed.map((row) => row.next_at).sort()).toEqual(times)
+
+    await pass(12 * SECOND)
+    expect(order(7)).toEqual([SITE, SITE, SITE, SITE, SITE, LIST])
+    expect([...seen]).toEqual([null])
+    expectSpacing()
+  })
+
+  it('takes a new list from such a check, and the next one is due a week later', async () => {
+    store.setFeeds(addresses(6))
+    run()
+    answer = () => DEAD
+    await pass(SECOND)
+    list = () => ok(siteList(20_000, 'new'), { etag: '"new"' } as Partial<FetchResult>)
+    await pass(12 * SECOND)
+    expect(store.counts().feeds).toBe(20_000)
+    answer = () => UNCHANGED
+    run(10)
+    await pass(7 * DAY - MINUTE)
+    expect(listRequests()).toHaveLength(2)
+    await pass(HOUR)
+    expect(listRequests()).toHaveLength(3)
+    expect(listRequests()[2].options.etag).toBe('"new"')
+  })
+
+  it('is lost when the list gives no proof either, and no site has failed', async () => {
+    store.setFeeds(addresses(20))
+    await goOffline()
     await pass(14 * MINUTE)
     run()
     pause()
     run()
     await pass(30 * SECOND)
-    expect(feedRequests()).toHaveLength(5)
+    expect(requests).toHaveLength(7)
     expect(crawler.stopped).toBe('offline')
-    await pass(MINUTE)
-    expect(feedRequests()).toHaveLength(6)
-    expect(crawler.stopped).toBe('offline')
+
+    // Sites and the list are asked in turn.
     const seen = new Set<unknown>()
     onChange.mockImplementation(() => void seen.add(crawler.stopped))
     await pass(HOUR)
-    expect(feedRequests()).toHaveLength(10)
+    expect(order(7)).toEqual([SITE, LIST, SITE, LIST])
     expect([...seen]).toEqual(['offline'])
+    const probes = requests.slice(6)
+    for (let i = 1; i < probes.length; i++) {
+      expect(probes[i].at - probes[i - 1].ended).toBeGreaterThanOrEqual(15 * MINUTE)
+    }
 
-    answer = () => BROKEN
-    await pass(14 * MINUTE + 30 * SECOND)
-    expect(crawler.stopped).toBeNull()
-    expect(failures().filter((count) => count === 1)).toHaveLength(2)
+    list = () => UNCHANGED
     answer = () => ok(RSS)
-    await pass(MINUTE)
+    await pass(30 * MINUTE)
     expect(crawler.stopped).toBe('up-to-date')
-
-    // The ten that got no answer.
+    // Those that gave no answer.
     await pass(DAY)
     expect(store.counts()).toMatchObject({ visited: 20, posts: 20 })
     expect(failures().every((count) => count === 0)).toBe(true)
   })
 
-  it.each([
-    ['an answer', (): FetchResult => ok(RSS), 0],
-    ['nothing new', (): FetchResult => UNCHANGED, 0],
-    ['a refusal', (): FetchResult => BROKEN, 1],
-    ['a request to slow down', (): FetchResult => ({ kind: 'slow-down', retryAfterMs: null }), 0]
-  ])('works when %s comes first, and the failures count', async (_, reply, own) => {
-    store.setFeeds(addresses(9))
+  it('is not proved by a sign-in page, on which no site fails', async () => {
+    store.setFeeds(addresses(40))
+    run()
+    await pass(SECOND)
+    lost('sign-in page')
+    list = () => ok('<html><body>Sign in</body></html>')
+    await pass(DAY / 2)
+    expect(crawler.stopped).toBe('offline')
+    expect(failures().every((count) => count === 0)).toBe(true)
+    expect(requests.length).toBeLessThan(60)
+  })
+
+  it.each<[string, () => void]>([
+    ['the list', () => void (list = () => UNCHANGED)],
+    ['the list asking to slow down', () => void (list = () => ({ kind: 'slow-down', retryAfterMs: null }))],
+    ['a new list', () => void (list = () => ok(siteList(20_000)))],
+    ['a site with posts', () => void (answer = () => ok(RSS))],
+    ['a site with nothing new', () => void (answer = () => UNCHANGED)],
+    ['a site asking to slow down', () => void (answer = () => ({ kind: 'slow-down', retryAfterMs: null }))]
+  ])('is back with proof from %s', async (_, prove) => {
+    store.setFeeds(addresses(20))
+    await goOffline()
+    prove()
+    await pass(30 * MINUTE + 4 * SECOND)
+    expect(requests.length).toBeGreaterThan(9)
+    expect(crawler.stopped).not.toBe('offline')
+    expect(failures().filter(Boolean)).toHaveLength(0)
+  })
+
+  it.each<[string, () => void]>([
+    ['a list too short', () => void (list = () => ok(siteList(19_999)))],
+    ['a page of links', () => void (list = () => ok(`\uFEFF\n <pre>\n${siteList(20_000)}`))],
+    ['a site without posts', () => void (answer = () => ok('<html></html>'))],
+    ['a failing site', () => void (answer = () => BROKEN)]
+  ])('is not back with %s, and the next probe waits', async (_, reply) => {
+    store.setFeeds(addresses(20))
+    await goOffline()
+    reply()
+    await pass(HOUR + MINUTE)
+    expect(order(7)).toEqual([SITE, LIST, SITE, LIST])
+    expect(crawler.stopped).toBe('offline')
+  })
+
+  it.each<[string, () => FetchResult, number]>([
+    ['an answer', () => ok(RSS), 4],
+    ['nothing new', () => UNCHANGED, 4],
+    ['a request to slow down', () => ({ kind: 'slow-down', retryAfterMs: null }), 4],
+    ['a page without posts', () => ok('<html></html>'), 0]
+  ])('judges four failures by what comes next: %s', async (_, reply, counted) => {
+    store.setFeeds(addresses(5))
     answer = () => (feedRequests().length === 5 ? reply() : DEAD)
     run()
     await pass(9 * SECOND)
     expect(failures().filter(Boolean)).toHaveLength(0)
     await pass(2 * SECOND)
-    expect(failures().filter(Boolean)).toHaveLength(4 + own)
-    const failed = rows().filter((row) => row.failures)
-    expect(failed.every((row) => Math.abs(row.next_at! - NOON - DAY) < MINUTE)).toBe(true)
-    // The run starts again: four more are not five.
+    expect(failures().filter(Boolean)).toHaveLength(counted)
     await pass(MINUTE)
-    expect(crawler.stopped).toBe('up-to-date')
+    expect(listRequests()).toHaveLength(1)
   })
 
   it('is not judged by several feeds of one site', async () => {
@@ -455,7 +552,7 @@ describe('the connection', () => {
     answer = () => DEAD
     run()
     await pass(MINUTE)
-    expect(feedRequests()).toHaveLength(10)
+    expect(order()).toEqual([LIST, ...Array<string>(10).fill(SITE)])
     expect(crawler.stopped).toBe('up-to-date')
   })
 
@@ -472,12 +569,69 @@ describe('the connection', () => {
     expect(failures()).toEqual([1, 1, 1, 1])
   })
 
-  it('counts the failures of a feed that keeps failing', async () => {
-    store.setFeeds(addresses(2))
-    answer = (url) => (url.includes('a0') ? DEAD : { kind: 'slow-down', retryAfterMs: HOUR })
+  it('forgets the doubt about a site that has answered since, with or without posts', async () => {
+    store.setFeeds(addresses(1))
+    answer = () => (feedRequests().length === 1 ? DEAD : ok('<rss></rss>'))
     run()
-    await pass(16 * DAY)
-    expect(rows().find(({ url }) => url.includes('a0'))?.failures).toBe(5)
+    await pass(7 * DAY + HOUR)
+    expect(feedRequests()).toHaveLength(2)
+    expect(listRequests()).toHaveLength(2)
+    expect(failures()).toEqual([0])
+  })
+
+  it('keeps a due list due through checks and probes that fail', async () => {
+    store.setFeeds(addresses(2))
+    run()
+    await pass(7 * DAY - HOUR)
+    store.setFeeds(addresses(40))
+    run(5)
+    lost('dead')
+    // The day's five sites fail, and with nothing left to visit the due list is asked alone.
+    await pass(2 * HOUR)
+    expect(crawler.stopped).toBe('offline')
+    const { length } = listRequests()
+    expect(length).toBeGreaterThan(3)
+    list = () => UNCHANGED
+    await pass(16 * MINUTE)
+    expect(listRequests()).toHaveLength(length + 1)
+    expect(crawler.stopped).toBe('daily-limit')
+    await pass(6 * DAY)
+    expect(listRequests().length).toBeLessThan(length + 8)
+  })
+
+  it('has a due list wait while sites fail, and then asks it once for both', async () => {
+    store.setFeeds(addresses(20))
+    run()
+    await pass(SECOND)
+    lost('dead')
+    await pass(6 * SECOND)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE])
+    vi.setSystemTime(Date.now() + 7 * DAY)
+    await pass(7 * SECOND)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST])
+    expect(crawler.stopped).toBe('offline')
+  })
+
+  it('leaves a list that asked for a pause alone, and asks sites instead', async () => {
+    store.setFeeds(addresses(40))
+    list = () => ({ kind: 'slow-down', retryAfterMs: 2 * HOUR })
+    run()
+    await pass(SECOND)
+    lost('dead')
+    await pass(HOUR)
+    expect(order()).toEqual([LIST, ...Array<string>(8).fill(SITE)])
+    expect(crawler.stopped).toBe('offline')
+    await pass(HOUR + 40 * MINUTE)
+    expect(listRequests().length).toBeGreaterThan(1)
+    expect(listRequests()[1].at - listRequests()[0].ended).toBeGreaterThanOrEqual(2 * HOUR)
+  })
+
+  it('asks hourly for a missing list, whatever its reply', async () => {
+    list = () => BROKEN
+    run()
+    await pass(5 * HOUR + MINUTE)
+    expect(crawler.stopped).toBe('no-list')
+    expect(requests).toHaveLength(6)
   })
 })
 
@@ -489,7 +643,8 @@ describe('room', () => {
 
   it.each([
     ['index-full', () => size(GB), () => size(GB - 1)],
-    ['drive-full', () => void (free = 2 * GB - 1), () => void (free = 2 * GB)]
+    ['drive-full', () => void (free = 2 * GB - 1), () => void (free = 2 * GB)],
+    ['drive-full', () => void (free = NaN), () => void (free = 2 * GB)]
   ])('stops with %s, looks again hourly and still searches', async (reason, fill, clear) => {
     store.setFeeds(addresses(3))
     run()
@@ -500,6 +655,7 @@ describe('room', () => {
     expect(requests).toHaveLength(2)
     expect(crawler.stopped).toBe(reason)
     expect(store.search('rust')).toHaveLength(1)
+    expect(onError).not.toHaveBeenCalled()
     clear()
     await pass(HOUR)
     expect(store.counts().visited).toBe(3)
@@ -507,6 +663,23 @@ describe('room', () => {
 })
 
 describe('starting and stopping', () => {
+  it.each([
+    ['stopped', () => pause()],
+    ['slowed down', () => run(1)]
+  ])('makes no request when %s by the onChange just before it', async (_, configure) => {
+    store.setFeeds(addresses(5))
+    run(1)
+    await pass(MINUTE)
+    expect(crawler.stopped).toBe('daily-limit')
+    onChange.mockImplementation(() => {
+      if (crawler.stopped === null) configure()
+    })
+    run(5)
+    await pass(MINUTE)
+    expect(feedRequests()).toHaveLength(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('leaves no timers and no reason behind', async () => {
     store.setFeeds(addresses(2))
     run(1)
@@ -584,6 +757,48 @@ describe('faults of the store', () => {
       expect(vi.getTimerCount()).toBe(0)
     }
   )
+
+  it('are told once when they show in an onChange that configure causes', async () => {
+    store.setFeeds(addresses(1))
+    run(0)
+    await pass(MINUTE)
+    const fault = new Error('database disk image is malformed')
+    onChange.mockImplementation(() => {
+      throw fault
+    })
+    expect(pause).not.toThrow()
+    run()
+    await pass(DAY)
+    expect(onError.mock.calls).toEqual([[fault]])
+    expect(feedRequests()).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([false, true])('are told once when configure meets one during a probe, again: %s', async (again) => {
+    store.setFeeds(addresses(20))
+    list = () => DEAD
+    answer = () => DEAD
+    run()
+    await pass(MINUTE)
+    expect(crawler.stopped).toBe('offline')
+    let finish = (_: FetchResult): void => {}
+    answer = () => new Promise((resolve) => (finish = resolve))
+    await pass(15 * MINUTE)
+
+    const fault = new Error('disk I/O error')
+    const fail = (): never => {
+      throw fault
+    }
+    onChange.mockClear()
+    onChange.mockImplementationOnce(fail)
+    if (again) vi.spyOn(store, 'save').mockImplementation(fail)
+    pause()
+    finish(DEAD)
+    await pass(DAY)
+    expect(onError.mock.calls).toEqual([[fault]])
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
 
   it('are told once when they show in onChange', async () => {
     store.setFeeds(addresses(1))

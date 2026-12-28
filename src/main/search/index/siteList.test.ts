@@ -45,4 +45,15 @@ describe('parseSiteList', () => {
     ]
     expect(parseSiteList(lines.join('\n'))).toEqual(['https://a.example/Feed', 'https://a.example/feed'])
   })
+
+  it.each(['\uFEFF\r\n <!doctype html>', '<pre>'])('finds nothing in a page: %j', (start) => {
+    expect(parseSiteList(`${start}\nhttps://a.example/feed\n`)).toEqual([])
+  })
+
+  it.each([',', ';', ', ', ',,,, ', ' ', '#', ' #', 'https://a,'])('reads 5 MB of %j quickly', (part) => {
+    const text = part.repeat((5 * 1024 * 1024) / part.length)
+    const start = performance.now()
+    parseSiteList(text)
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
 })
