@@ -119,6 +119,23 @@ describe('saving', () => {
     expect(store.nextFeed(5000)).toMatchObject({ failures: 1 })
   })
 
+  it('keeps texts packed, and gives them back as they were', () => {
+    const texts = ['', 'Rust', 'Größe 😀 酵母 '.repeat(100)]
+    add(texts.map((text, i) => ({ ...post('', 'Rust', text), url: `https://${i}.example/` })))
+    expect(store.search('rust').map((result) => result.fullText).sort()).toEqual([...texts].sort())
+    const [{ bytes }] = read('SELECT max(length(CAST(text AS BLOB))) AS bytes FROM posts')
+    expect(bytes).toBeLessThan(100)
+  })
+
+  it('writes only the posts that changed', () => {
+    const same = [post('1', 'Rust', 'Größe 😀 '.repeat(100)), post('2', 'Rust')]
+    const id = add([...same, post('3', 'Rust', 'Old')])
+    read(`CREATE TRIGGER noted AFTER UPDATE ON posts
+      BEGIN INSERT INTO meta VALUES (new.url, 'written'); END`)
+    store.save(id, [...same, post('3', 'Rust', 'New')], VISIT)
+    expect(read('SELECT key FROM meta').map((row) => row.key)).toEqual(['https://a.example/3'])
+  })
+
   it('changes nothing when it fails halfway', () => {
     const id = add([post('1', 'Rust')])
     const unstorable = { ...post('2', 'Cobol'), date: {} as number }
@@ -576,6 +593,21 @@ describe('the file', () => {
     mkdirSync(taken)
     expect(() => IndexStore.open(taken)).toThrow()
     expect(existsSync(taken)).toBe(true)
+  })
+
+  it.each(["x'ffff'", "x''", "'Notes'", '7'])('recognises %s as a damaged text', (value) => {
+    const id = add([post('1', 'Rust', 'Notes')])
+    read(`UPDATE posts SET text = ${value}`)
+    for (const use of [() => store.search('rust'), () => store.save(id, [post('2', 'Rust')], VISIT)]) {
+      let error: unknown
+      try {
+        use()
+      } catch (caught) {
+        error = caught
+      }
+      expect(isDamaged(error)).toBe(true)
+    }
+    expect(store.counts().posts).toBe(1)
   })
 
   it('recognises damage found while running', () => {

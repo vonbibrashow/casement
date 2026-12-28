@@ -1,5 +1,6 @@
 import { rmSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { hostOf } from '@shared/host'
 import { matchOf, pageKey, passes, TUNING } from '../rank'
 import { mainWords, SPACELESS } from '../text'
@@ -40,6 +41,7 @@ const FEED_ROW = 'id, url, etag, last_modified AS lastModified, failures'
 
 // feeds.id is never reused, so a late save cannot land on another feed.
 // posts.position is the place in the feed: undated posts have nothing else to tell their age by.
+// posts.text is packed: plain, the texts of all feeds on the list would not fit the size limit.
 const SCHEMA = `
   CREATE TABLE feeds (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,7 +59,7 @@ const SCHEMA = `
     position INTEGER NOT NULL,
     url TEXT NOT NULL,
     title TEXT NOT NULL,
-    text TEXT NOT NULL,
+    text BLOB NOT NULL,
     date INTEGER
   );
   CREATE INDEX posts_feed ON posts (feed_id);
@@ -71,9 +73,24 @@ const SCHEMA = `
 type StoredPost = Post & { id: number; position: number }
 
 class OtherVersion extends Error {}
+class DamagedText extends Error {}
 
-/** Whether SQLite says the file itself is broken, rather than busy or out of reach. */
+const pack = (text: string): Uint8Array => deflateRawSync(text)
+
+/** The same rows with their texts readable. */
+function unpacked<Row extends Post>(rows: unknown[]): Row[] {
+  return (rows as (Omit<Row, 'text'> & { text: Uint8Array })[]).map((row) => {
+    try {
+      return { ...row, text: inflateRawSync(row.text).toString() } as Row
+    } catch {
+      throw new DamagedText()
+    }
+  })
+}
+
+/** Whether the file itself is broken, rather than busy or out of reach. */
 export function isDamaged(error: unknown): boolean {
+  if (error instanceof DamagedText) return true
   const code = (error as { errcode?: number } | null)?.errcode ?? 0
   // The low byte is the general kind: 11 is SQLITE_CORRUPT, 26 SQLITE_NOTADB.
   // A damaged index can also fail a constraint, with a bare 19. Mistakes in the data say which one.
@@ -317,11 +334,13 @@ export class IndexStore {
     const addWords = this.db.prepare('INSERT INTO words (rowid, title, body) VALUES (?, ?, ?)')
     const removeWords = this.db.prepare('DELETE FROM words WHERE rowid = ?')
 
-    const stored = this.db
-      .prepare(
-        'SELECT id, position, url, title, text, date FROM posts WHERE feed_id = ? ORDER BY position'
-      )
-      .all(feedId) as unknown as StoredPost[]
+    const stored = unpacked<StoredPost>(
+      this.db
+        .prepare(
+          'SELECT id, position, url, title, text, date FROM posts WHERE feed_id = ? ORDER BY position'
+        )
+        .all(feedId)
+    )
     const leftOver = new Map(stored.map((post) => [post.url, post]))
     const inFeed = new Set(posts.map((post) => post.url))
     const kept = choosePosts([...posts, ...stored.filter((post) => !inFeed.has(post.url))])
@@ -330,13 +349,13 @@ export class IndexStore {
       const old = leftOver.get(url)
       leftOver.delete(url)
       if (!old) {
-        const { lastInsertRowid } = insert.run(feedId, position, url, title, text, date)
+        const { lastInsertRowid } = insert.run(feedId, position, url, title, pack(text), date)
         addWords.run(lastInsertRowid, title, text)
         return
       }
       const sameWords = old.title === title && old.text === text
       if (sameWords && old.date === date && old.position === position) return
-      update.run(position, title, text, date, old.id)
+      update.run(position, title, pack(text), date, old.id)
       if (sameWords) return
       removeWords.run(old.id)
       addWords.run(old.id, title, text)
@@ -354,16 +373,18 @@ export class IndexStore {
     if (!found) return []
     // Titles get places of their own, or texts that repeat a word would take them all.
     // The posts are read last: their texts are most of the file.
-    const candidates = this.db
-      .prepare(
-        `WITH found AS MATERIALIZED (${found.sql})
-         SELECT url, title, text, date FROM (
-           SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
-           UNION
-           SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
-         ) JOIN posts ON posts.id = post ORDER BY score`
-      )
-      .all(...found.values) as unknown as Post[]
+    const candidates = unpacked<Post>(
+      this.db
+        .prepare(
+          `WITH found AS MATERIALIZED (${found.sql})
+           SELECT url, title, text, date FROM (
+             SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
+             UNION
+             SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
+           ) JOIN posts ON posts.id = post ORDER BY score`
+        )
+        .all(...found.values)
+    )
 
     // The sort is stable, so equal matches stay in SQLite's order.
     const ranked = candidates
