@@ -115,15 +115,15 @@ Hacker News still works.
 computer, from the public feeds of about 47,500 personal sites on Kagi's
 [Small Web list](https://github.com/kagisearch/smallweb). It holds up to 20 posts
 from each feed, the 10 newest and the 10 oldest: the title, link, date and first
-1,500 characters. It is one file, `search-index.db`, in Casement's data folder.
-Searches in Chinese, Japanese or Thai do not use it.
+1,500 characters. It is kept in `search-index.db` in Casement's data folder. Words
+in Chinese, Japanese or Thai are not looked up in it.
 
 - **It builds itself while Casement is open,** as long as Casement is your search
   engine. A first pass takes about 95 days at 500 sites a day, 24 days at 2,000 (the
   default) and 10 days at 5,000. A day's visits need Casement open for about two
   hours at 2,000 and five at 5,000. You choose the speed under Settings → Casement
   search, which also shows how far it is. Each site is visited again after about a
-  month.
+  month, or about three months at 500 a day.
 - **It stops growing** at 1 GB, when the drive has under 2 GB free, on battery, while
   Windows uses a proxy, and when you choose another search engine. What it already
   holds stays and can still be searched, and it goes on by itself once the reason is
@@ -135,7 +135,7 @@ Searches in Chinese, Japanese or Thai do not use it.
   cookies and no search words. On later visits it repeats the version mark the
   site gave last time, so that an unchanged feed is not sent again.
 - **Pause** stops the visits, and the index can still be searched. **Delete index**
-  removes the file and pauses the index, so that it stays empty until you press
+  removes it from your computer and pauses the index, so that it stays empty until you press
   **Resume**. Forget-on-exit does not clear it: it holds public posts, not
   your browsing.
 
