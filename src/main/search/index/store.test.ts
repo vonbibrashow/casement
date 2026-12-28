@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, tru
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SourceResult } from '../types'
 import type { Post } from './feed'
 import { rank } from '../rank'
@@ -204,6 +204,40 @@ describe('feeds', () => {
     expect(store.nextFeed(0)).toBeNull()
     store.save(id, null, { failures: 0, nextAt: 32 * DAY })
     expect(store.nextFeed(0)).toMatchObject({ id })
+  })
+
+  describe('healthyFeed', () => {
+    const url = (i: number): string => `https://${i}.example/feed`
+
+    it('finds none in an empty store, and none without posts or with failures', () => {
+      expect(store.healthyFeed()).toBeNull()
+      store.setFeeds([url(0)])
+      expect(store.healthyFeed()).toBeNull()
+      add([], url(1))
+      const failing = add([post('1', 'Rust')], url(2))
+      store.save(failing, null, { failures: 1, nextAt: 1000 })
+      expect(store.healthyFeed()).toBeNull()
+    })
+
+    it('finds the only one wherever it starts, also past removed feeds', () => {
+      store.setFeeds(Array.from({ length: 50 }, (_, i) => url(i)))
+      const id = feedId(url(20))
+      store.save(id, [post('1', 'Rust')], { ...VISIT, etag: 'e', lastModified: 'm' })
+      store.setFeeds([url(0), url(20), url(49)])
+      const random = vi.spyOn(Math, 'random')
+      for (const start of [0, 0.3, 0.5, 0.999999]) {
+        random.mockReturnValue(start)
+        const healthy = { id, url: url(20), etag: 'e', lastModified: 'm', failures: 0 }
+        expect({ ...store.healthyFeed() }).toEqual(healthy)
+      }
+      random.mockRestore()
+    })
+
+    it('gives every one a chance, the first and the last too', () => {
+      for (let i = 0; i < 4; i++) add([post(`${i}`, 'Rust')], url(i))
+      const found = new Set(Array.from({ length: 200 }, () => store.healthyFeed()!.url))
+      expect(found.size).toBe(4)
+    })
   })
 })
 

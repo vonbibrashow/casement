@@ -34,6 +34,7 @@ const SNIPPET_LEAD = 100
 // No wait is longer than 30 days, unless the clock was wrong. The extra day allows for small
 // corrections of the clock.
 const LONGEST_WAIT_MS = 31 * 24 * 60 * 60 * 1000
+const FEED_ROW = 'id, url, etag, last_modified AS lastModified, failures'
 
 // feeds.id is never reused, so a late save cannot land on another feed.
 // posts.position is the place in the feed: undated posts have nothing else to tell their age by.
@@ -211,12 +212,24 @@ export class IndexStore {
     // Never visited is NULL, which sorts first.
     const row = this.db
       .prepare(
-        `SELECT id, url, etag, last_modified AS lastModified, failures FROM feeds
+        `SELECT ${FEED_ROW} FROM feeds
          WHERE next_at IS NULL OR next_at <= ? OR next_at > ?
          ORDER BY next_at, shuffle LIMIT 1`
       )
       .get(now, now + LONGEST_WAIT_MS)
     return (row as unknown as FeedRow | undefined) ?? null
+  }
+
+  /** A random feed that has posts and no failures, or null. */
+  healthyFeed(): FeedRow | null {
+    const { last } = this.db.prepare('SELECT max(id) AS last FROM feeds').get()!
+    const next = this.db.prepare(
+      `SELECT ${FEED_ROW} FROM feeds
+       WHERE id > ? AND failures = 0 AND EXISTS (SELECT 1 FROM posts WHERE feed_id = feeds.id)
+       ORDER BY id LIMIT 1`
+    )
+    const start = Math.floor(Math.random() * Number(last))
+    return ((next.get(start) ?? next.get(0)) as unknown as FeedRow | undefined) ?? null
   }
 
   /** Records a visit and adds its posts to the stored ones; null when it brought none to read. */

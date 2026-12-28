@@ -70,7 +70,7 @@ export class Crawler {
   private restUntil = 0
   /** Set while the computer seems to be offline. */
   private probeAt: number | null = null
-  /** Whether the list is the next to be asked while offline. It takes turns with the feeds. */
+  /** Whether the list is the next to be asked for proof. It takes turns with the sites. */
   private listsTurn = false
   /** Visits that failed since the connection last proved to work, so perhaps not the sites' fault. */
   private failed: { feed: FeedRow; at: number }[] = []
@@ -159,27 +159,35 @@ export class Crawler {
     const askList = (): Promise<void> => this.refreshList(feeds > 0)
     const mayAskList = !this.isAhead(LIST_PAUSED, now)
     const listIsDue = mayAskList && !this.isAhead(LIST_DUE, now)
-    if (this.inDoubt()) {
-      if (mayAskList) return askList
-      this.goOffline()
+    const visit = (feed: FeedRow): Promise<void> => {
+      this.saveCount(now, this.countToday(now) + 1)
+      return this.visit(feed)
     }
-    if (this.probeAt !== null) {
-      const wait = this.probeAt - performance.now()
+
+    if (this.probeAt !== null || this.inDoubt()) {
+      const wait = (this.probeAt ?? 0) - performance.now()
       if (wait > 0) return this.stop('offline', wait)
-      if (mayAskList && this.listsTurn) return askList
-    } else if (listIsDue && !this.failed.length) return askList
+      // The feeds due may well be dead ones. Whether the day's limit is reached does not matter.
+      const site = store.healthyFeed() ?? store.nextFeed(now)
+      const onlyList = this.probeAt !== null && !site
+      if (mayAskList && (this.listsTurn || onlyList)) return askList
+      if (site) {
+        return async () => {
+          await visit(site)
+          // Still there without proof, which the list did not give either.
+          if (this.failed.length) this.goOffline()
+        }
+      }
+      this.goOffline()
+      return this.stop('offline', PROBE_AGAIN)
+    }
+    if (listIsDue && !this.failed.length) return askList
     if (!feeds) return this.stop('no-list')
 
-    const count = this.countToday(now)
     // Written this way round, a limit that is no number stops it too.
-    const mayVisit = count < this.perDay
+    const mayVisit = this.countToday(now) < this.perDay
     const feed = mayVisit ? store.nextFeed(now) : null
-    if (feed) {
-      return () => {
-        this.saveCount(now, count + 1)
-        return this.visit(feed)
-      }
-    }
+    if (feed) return () => visit(feed)
     // It waited for the feeds to tell whether the connection works.
     if (listIsDue) return askList
     if (mayVisit) return this.stop('up-to-date')
@@ -250,9 +258,8 @@ export class Crawler {
       }
       return setTime(LIST_DUE, LIST_AGAIN)
     }
-    // A list that was due stays due, for when the connection is back.
-    if (this.probeAt !== null || this.inDoubt()) this.goOffline()
-    else setTime(LIST_DUE, retry)
+    // In doubt or offline, a list that was due stays due for when the connection is back.
+    if (this.probeAt === null && !this.inDoubt()) setTime(LIST_DUE, retry)
   }
 
   private async visit(feed: FeedRow): Promise<void> {

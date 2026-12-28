@@ -402,15 +402,104 @@ describe('the connection', () => {
     list = answer = () => (kind === 'dead' ? DEAD : BROKEN)
   }
 
-  /** Five sites and then the list give no proof: offline from the 14th second on. */
+  /** Five sites, the list and one more site give no proof: offline from the 16th second on. */
   async function goOffline(): Promise<void> {
     run()
     await pass(SECOND)
     lost('dead')
-    await pass(13 * SECOND)
-    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST])
+    await pass(15 * SECOND + 500)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST, SITE])
     expect(crawler.stopped).toBe('offline')
   }
+
+  /** Sites visited before: they have a post, and are not due for 20 days. */
+  function addHealthy(count: number, others: string[]): void {
+    const healthy = addresses(count, 'healthy')
+    store.setFeeds([...healthy, ...others])
+    for (const { id, url } of rows()) {
+      if (!healthy.includes(url)) continue
+      const post = { url, title: 'Rust', text: '', date: null }
+      store.save(id, [post], { failures: 0, nextAt: NOON + 20 * DAY })
+    }
+  }
+  const isHealthy = ({ url }: { url: string }): boolean => url.includes('healthy')
+
+  it.each([
+    ['gives no proof', (): FetchResult => DEAD, 2],
+    ['asked for a pause', (): FetchResult => ({ kind: 'slow-down', retryAfterMs: DAY }), 1]
+  ])('asks a healthy site when the list %s, over the limit too', async (_, reply, lists) => {
+    addHealthy(1, addresses(20))
+    const seen = new Set<unknown>()
+    onChange.mockImplementation(() => void seen.add(crawler.stopped))
+    list = reply
+    answer = (url) => (isHealthy({ url }) ? ok(RSS, { etag: '"e"' } as Partial<FetchResult>) : DEAD)
+    run(5)
+    await pass(MINUTE)
+    expect(listRequests()).toHaveLength(lists)
+    expect(feedRequests().map(isHealthy)).toEqual([false, false, false, false, false, true])
+    expect(failures().filter((count) => count === 1)).toHaveLength(5)
+    expect([...seen]).toEqual([null, 'daily-limit'])
+    expect(rows().find(isHealthy)!.next_at).toBeGreaterThan(NOON + 30 * DAY)
+    expectSpacing()
+
+    // It counts for the day.
+    run(6)
+    await pass(MINUTE)
+    expect(feedRequests()).toHaveLength(6)
+    run(7)
+    await pass(MINUTE)
+    expect(feedRequests()).toHaveLength(7)
+  })
+
+  it('is lost when healthy sites do not answer; they are asked in turn with the list', async () => {
+    addHealthy(30, addresses(20))
+    run(5)
+    await pass(SECOND)
+    lost('dead')
+    await pass(2 * HOUR)
+    expect(crawler.stopped).toBe('offline')
+    const probes = requests.slice(6)
+    expect(order(6)).toEqual([LIST, SITE, LIST, SITE, LIST, SITE, LIST, SITE, LIST])
+    const asked = probes.filter(isHealthy)
+    expect(asked).toHaveLength(4)
+    expect(new Set(asked.map(({ url }) => url)).size).toBeGreaterThan(1)
+    expect(failures().every((count) => count === 0)).toBe(true)
+    // Put off for a day like any other, with its posts kept.
+    const { next_at } = rows().find(({ url }) => url === asked.at(-1)!.url)!
+    expect(next_at).toBeGreaterThan(NOON + DAY)
+    expect(next_at).toBeLessThan(NOON + 2 * DAY)
+    expect(store.counts().posts).toBe(30)
+
+    answer = () => UNCHANGED
+    await pass(15 * MINUTE)
+    expect(crawler.stopped).toBe('daily-limit')
+  })
+
+  it('is lost when the healthy site is one of the five and shows a page without posts', async () => {
+    addHealthy(5, [])
+    vi.setSystemTime(NOON + 20 * DAY)
+    run()
+    await pass(SECOND)
+    lost('dead')
+    await pass(12 * SECOND)
+    answer = () => ok('<html></html>')
+    await pass(4 * SECOND)
+    expect(order(6)).toEqual([LIST, SITE])
+    expect(crawler.stopped).toBe('offline')
+  })
+
+  it('keeps asking the list when there is no site to ask', async () => {
+    store.setFeeds(addresses(5))
+    run()
+    await pass(SECOND)
+    lost('dead')
+    await pass(HOUR + MINUTE)
+    expect(order(6)).toEqual([LIST, LIST, LIST, LIST, LIST])
+    expect(crawler.stopped).toBe('offline')
+    list = () => UNCHANGED
+    await pass(15 * MINUTE)
+    expect(crawler.stopped).toBe('up-to-date')
+  })
 
   it.each([DEAD, BROKEN])('asks for the list after five sites fail with %o', async (failure) => {
     store.setFeeds(addresses(12))
@@ -463,16 +552,16 @@ describe('the connection', () => {
     pause()
     run()
     await pass(30 * SECOND)
-    expect(requests).toHaveLength(7)
+    expect(requests).toHaveLength(8)
     expect(crawler.stopped).toBe('offline')
 
     // Sites and the list are asked in turn.
     const seen = new Set<unknown>()
     onChange.mockImplementation(() => void seen.add(crawler.stopped))
     await pass(HOUR)
-    expect(order(7)).toEqual([SITE, LIST, SITE, LIST])
+    expect(order(8)).toEqual([LIST, SITE, LIST, SITE])
     expect([...seen]).toEqual(['offline'])
-    const probes = requests.slice(6)
+    const probes = requests.slice(7)
     for (let i = 1; i < probes.length; i++) {
       expect(probes[i].at - probes[i - 1].ended).toBeGreaterThanOrEqual(15 * MINUTE)
     }
@@ -506,12 +595,13 @@ describe('the connection', () => {
     ['a site with posts', () => void (answer = () => ok(RSS))],
     ['a site with nothing new', () => void (answer = () => UNCHANGED)],
     ['a site asking to slow down', () => void (answer = () => ({ kind: 'slow-down', retryAfterMs: null }))]
-  ])('is back with proof from %s', async (_, prove) => {
+  ])('is back with proof from %s', async (from, prove) => {
     store.setFeeds(addresses(20))
     await goOffline()
     prove()
-    await pass(30 * MINUTE + 4 * SECOND)
-    expect(requests.length).toBeGreaterThan(9)
+    // The list has the first turn.
+    await pass(from.includes('site') ? 30 * MINUTE : 15 * MINUTE)
+    expect(requests.length).toBeGreaterThan(8)
     expect(crawler.stopped).not.toBe('offline')
     expect(failures().filter(Boolean)).toHaveLength(0)
   })
@@ -526,7 +616,7 @@ describe('the connection', () => {
     await goOffline()
     reply()
     await pass(HOUR + MINUTE)
-    expect(order(7)).toEqual([SITE, LIST, SITE, LIST])
+    expect(order(8)).toEqual([LIST, SITE, LIST, SITE])
     expect(crawler.stopped).toBe('offline')
   })
 
@@ -607,9 +697,24 @@ describe('the connection', () => {
     await pass(6 * SECOND)
     expect(order()).toEqual([LIST, SITE, SITE, SITE])
     vi.setSystemTime(Date.now() + 7 * DAY)
-    await pass(7 * SECOND)
-    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST])
+    await pass(9 * SECOND + 500)
+    expect(order()).toEqual([LIST, SITE, SITE, SITE, SITE, SITE, LIST, SITE])
     expect(crawler.stopped).toBe('offline')
+  })
+
+  it.each([
+    ['in doubt', 12 * SECOND, [LIST, SITE, LIST, SITE]],
+    ['offline', 30 * MINUTE + 12 * SECOND, [LIST, SITE, LIST, SITE, LIST, SITE]]
+  ])('asks a due list that failed while %s again once a site gives proof', async (_, wait, asked) => {
+    store.setFeeds(addresses(20))
+    run()
+    await pass(SECOND)
+    vi.setSystemTime(Date.now() + 7 * DAY - 5 * SECOND)
+    lost('dead')
+    await pass(wait)
+    answer = () => UNCHANGED
+    await pass(6 * SECOND)
+    expect(order(6)).toEqual(asked)
   })
 
   it('leaves a list that asked for a pause alone, and asks sites instead', async () => {
@@ -619,7 +724,7 @@ describe('the connection', () => {
     await pass(SECOND)
     lost('dead')
     await pass(HOUR)
-    expect(order()).toEqual([LIST, ...Array<string>(8).fill(SITE)])
+    expect(order()).toEqual([LIST, ...Array<string>(9).fill(SITE)])
     expect(crawler.stopped).toBe('offline')
     await pass(HOUR + 40 * MINUTE)
     expect(listRequests().length).toBeGreaterThan(1)
