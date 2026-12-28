@@ -192,18 +192,19 @@ export class IndexStore {
   /** Adds new feeds, and removes those not listed together with their posts. */
   setFeeds(urls: string[]): void {
     this.transaction(() => {
-      const listed = new Set(urls)
-      const add = this.db.prepare('INSERT OR IGNORE INTO feeds (url) VALUES (?)')
+      const missing = new Set(urls)
+      const add = this.db.prepare('INSERT INTO feeds (url) VALUES (?)')
       const dropWords = this.db.prepare(
         'DELETE FROM words WHERE rowid IN (SELECT id FROM posts WHERE feed_id = ?)'
       )
       const dropPosts = this.db.prepare('DELETE FROM posts WHERE feed_id = ?')
       const dropFeed = this.db.prepare('DELETE FROM feeds WHERE id = ?')
       for (const { id, url } of this.db.prepare('SELECT id, url FROM feeds').all()) {
-        if (listed.has(url as string)) continue
+        // Left to INSERT OR IGNORE, feeds already stored would each use up an id.
+        if (missing.delete(url as string)) continue
         for (const drop of [dropWords, dropPosts, dropFeed]) drop.run(id)
       }
-      for (const url of listed) add.run(url)
+      for (const url of missing) add.run(url)
     })
   }
 
@@ -222,14 +223,18 @@ export class IndexStore {
 
   /** A random feed that has posts and no failures, or null. */
   healthyFeed(): FeedRow | null {
-    const { last } = this.db.prepare('SELECT max(id) AS last FROM feeds').get()!
+    // A random row, not a random id: the feed after a gap in the ids would be picked far more often.
+    const { count } = this.db.prepare('SELECT count(*) AS count FROM feeds').get()!
+    const start = this.db
+      .prepare('SELECT id FROM feeds ORDER BY id LIMIT 1 OFFSET ?')
+      .get(Math.floor(Math.random() * Number(count)))
+    if (!start) return null
     const next = this.db.prepare(
       `SELECT ${FEED_ROW} FROM feeds
-       WHERE id > ? AND failures = 0 AND EXISTS (SELECT 1 FROM posts WHERE feed_id = feeds.id)
+       WHERE id >= ? AND failures = 0 AND EXISTS (SELECT 1 FROM posts WHERE feed_id = feeds.id)
        ORDER BY id LIMIT 1`
     )
-    const start = Math.floor(Math.random() * Number(last))
-    return ((next.get(start) ?? next.get(0)) as unknown as FeedRow | undefined) ?? null
+    return ((next.get(start.id) ?? next.get(0)) as unknown as FeedRow | undefined) ?? null
   }
 
   /** Records a visit and adds its posts to the stored ones; null when it brought none to read. */

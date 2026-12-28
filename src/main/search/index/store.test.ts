@@ -206,6 +206,15 @@ describe('feeds', () => {
     expect(store.nextFeed(0)).toMatchObject({ id })
   })
 
+  it('uses up no ids for feeds already listed', () => {
+    const urls = Array.from({ length: 50 }, (_, i) => `https://${i}.example/feed`)
+    store.setFeeds(urls)
+    store.setFeeds(urls)
+    store.setFeeds(urls.slice(1))
+    store.setFeeds([...urls.slice(1), 'https://new.example/feed'])
+    expect(feedId('https://new.example/feed')).toBe(51)
+  })
+
   describe('healthyFeed', () => {
     const url = (i: number): string => `https://${i}.example/feed`
 
@@ -231,6 +240,33 @@ describe('feeds', () => {
         expect({ ...store.healthyFeed() }).toEqual(healthy)
       }
       random.mockRestore()
+    })
+
+    it('picks all about equally often after the list has changed', () => {
+      const old = Array.from({ length: 200 }, (_, i) => url(i))
+      store.setFeeds(old)
+      // Every tenth is gone, and there is a new one after every twentieth.
+      const changed = old.flatMap((address, i) => [
+        ...(i % 10 === 5 ? [] : [address]),
+        ...(i % 20 === 0 ? [url(1000 + i)] : [])
+      ])
+      store.setFeeds(changed)
+      for (const { id } of read('SELECT id FROM feeds')) {
+        store.save(id as number, [post(`${id}`, 'Rust')], VISIT)
+      }
+
+      const picks = new Map<string, number>()
+      const random = vi.spyOn(Math, 'random')
+      for (let i = 0; i < 10 * changed.length; i++) {
+        random.mockReturnValue(i / (10 * changed.length))
+        const found = store.healthyFeed()!.url
+        picks.set(found, (picks.get(found) ?? 0) + 1)
+      }
+      random.mockRestore()
+      expect([...picks.keys()].sort()).toEqual([...changed].sort())
+      // Ten each, give or take one for rounding.
+      expect(Math.min(...picks.values())).toBeGreaterThanOrEqual(9)
+      expect(Math.max(...picks.values())).toBeLessThanOrEqual(11)
     })
 
     it('gives every one a chance, the first and the last too', () => {
