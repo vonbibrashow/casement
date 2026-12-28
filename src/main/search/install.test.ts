@@ -44,7 +44,10 @@ vi.mock('electron', () => ({
 vi.mock('./aiSites', () => ({ createAiSites: () => () => new Set() }))
 vi.mock('../settings', () => ({
   getSettings: () => fake.settings,
-  setSettings: (next: Partial<AppSettings>) => Object.assign(fake.settings, next),
+  setSettings: (next: Partial<AppSettings>) => {
+    Object.assign(fake.settings, next)
+    fake.settingsChanged()
+  },
   onSettingsChange: (listener: () => void) => (fake.settingsChanged = listener)
 }))
 
@@ -130,6 +133,7 @@ describe('startIndex', () => {
   const HOUR = 60 * 60 * 1000
   let forked: { args: unknown[]; process: EventEmitter & { sent: unknown[]; kill(): void } }[]
   let client: typeof import('./install').searchIndex
+  let installed: typeof import('./install')
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -160,9 +164,9 @@ describe('startIndex', () => {
   const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
   async function start(): Promise<void> {
     vi.resetModules()
-    const { searchIndex, startIndex } = await import('./install')
-    client = searchIndex
-    startIndex()
+    installed = await import('./install')
+    client = installed.searchIndex
+    installed.startIndex()
   }
   const change = (next: Partial<AppSettings>): void => {
     Object.assign(fake.settings, next)
@@ -240,6 +244,55 @@ describe('startIndex', () => {
     await pass(HOUR)
     expect(forked).toHaveLength(0)
     change({ searchEngine: 'casement' })
+    expect(forked).toHaveLength(1)
+  })
+
+  it('gives its posts to the search page', async () => {
+    Object.assign(fake.settings, { searchHackerNews: false, searchStackExchange: false })
+    await start()
+    await pass(0)
+    const { process } = forked[0]
+    const counts = { feeds: 100, visited: 50, posts: 9, bytes: 1 }
+    process.emit('message', { kind: 'status', ...counts, stopped: null })
+    let handle!: Handle
+    const protocol = { handle: (_scheme: string, handler: Handle) => (handle = handler) }
+    installed.installSearch({ protocol } as unknown as Session, 'persist:panel-a')
+
+    const reply = handle(new Request('casement://search/?q=the+Rye'))
+    await pass(0)
+    const asked = process.sent.at(-1) as { id: number }
+    expect(asked).toMatchObject({ kind: 'search', query: 'the Rye' })
+    const post = {
+      url: 'https://blog.test/rye',
+      title: 'Rye <b>',
+      snippet: '',
+      fullText: 'rye',
+      kind: 'personal',
+      date: null,
+      facts: ['Personal site'],
+      credit: { text: 'List', url: 'https://list.test/' },
+      siteLimit: 2
+    }
+    process.emit('message', { kind: 'results', id: asked.id, results: [post] })
+    const page = await (await reply).text()
+    expect(page).toContain('<a href="https://blog.test/rye">Rye &lt;b&gt;</a>')
+    expect(page).toContain('Index: 50% built')
+  })
+
+  it('pauses the index before deleting it, and keeps it paused when that fails', async () => {
+    await start()
+    await pass(0)
+    const { process } = forked[0]
+    const failed = expect(installed.deleteIndex()).rejects.toThrow()
+    expect(fake.settings.indexPaused).toBe(true)
+    expect(process.sent.slice(-2)).toEqual([
+      { kind: 'configure', run: false, perDay: 2000 },
+      { kind: 'delete' }
+    ])
+    process.emit('exit', 1)
+    await failed
+    expect(client.status().pause).toBe('paused')
+    await pass(HOUR)
     expect(forked).toHaveLength(1)
   })
 

@@ -8,6 +8,7 @@ import type {
   CleanupReport,
   GatedPermission,
   HistoryEntry,
+  IndexStatus,
   LicenseManifest,
   PermissionRequest,
   SitePermission,
@@ -61,6 +62,8 @@ export const IPC = {
   privacyPreview: 'privacy:preview',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
+  indexGet: 'index:get',
+  indexDelete: 'index:delete',
   historyList: 'history:list',
   historyClear: 'history:clear',
   historyRemove: 'history:remove',
@@ -85,6 +88,7 @@ export const IPC = {
   shortcut: 'shortcut',
   panelFocused: 'panel:focused',
   shareUpdate: 'share:update',
+  indexStatus: 'index:status',
   permissionRequest: 'permission:request'
 } as const
 
@@ -152,6 +156,12 @@ export interface WorkspaceApi {
   getSettings(): Promise<AppSettings>
   /** Persists a partial update and resolves with the merged result. */
   setSettings(next: Partial<AppSettings>): Promise<AppSettings>
+
+  // --- the search index ---
+  getIndexStatus(): Promise<IndexStatus>
+  onIndexStatus(cb: (status: IndexStatus) => void): () => void
+  /** Pauses the index too, also when deleting fails and this rejects. */
+  deleteIndex(): Promise<void>
 
   // --- browsing history ---
   listHistory(query: string, limit?: number): Promise<HistoryEntry[]>

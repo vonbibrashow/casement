@@ -71,6 +71,12 @@ export function startIndex(): void {
   })
 }
 
+/** Also pauses it, or it would start to fill again at once. */
+export function deleteIndex(): Promise<void> {
+  setSettings({ indexPaused: true })
+  return searchIndex.deleteIndex()
+}
+
 function createHandler(): SearchHandler {
   // Without "persist:" it lives in memory only, and it shares nothing with the panels.
   const outside = session.fromPartition('casement-search')
@@ -79,6 +85,7 @@ function createHandler(): SearchHandler {
 
   return createSearchHandler({
     sources: new Sources(fetch),
+    index: searchIndex,
     choice: () => {
       const { searchHackerNews, searchStackExchange, stackExchangeSites } = getSettings()
       return {

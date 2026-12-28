@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto'
+import type { IndexStatus } from '@shared/types'
 import { matchesSite } from './blocklist'
 import { PAGE_HEADERS, renderPage, type PageModel } from './page'
 import { rank } from './rank'
 import { NO_REPLY, type SourceChoice, type SourceOutcome, type Sources } from './sources'
-import type { SitePrefs } from './types'
+import type { SitePrefs, SourceResult } from './types'
 
 export interface SearchDeps {
   sources: Pick<Sources, 'search'>
+  /** The app's own index. It limits the time a search takes itself. */
+  index: { search(query: string): Promise<SourceResult[]>; status(): IndexStatus }
   choice(): SourceChoice
   prefs(): SitePrefs
   setPrefs(next: SitePrefs): void
@@ -51,6 +54,7 @@ const show = (page: Partial<PageModel>): Response =>
       notes: [],
       code: null,
       notice: null,
+      indexLine: null,
       ...page
     }),
     { headers: PAGE_HEADERS }
@@ -79,6 +83,21 @@ function answersIn({ asked, lists }: SourceOutcome): PageModel['answers'] {
   return lists.length < asked ? 'some' : 'all'
 }
 
+async function askIndex(index: SearchDeps['index'], query: string): Promise<SourceOutcome> {
+  if (!index.status().posts) return { asked: 0, lists: [], notes: [] }
+  try {
+    return { asked: 1, lists: [await index.search(query)], notes: [] }
+  } catch {
+    return { asked: 1, lists: [], notes: [`The index${NO_REPLY}`] }
+  }
+}
+
+/** Null without an index, and once it is as good as complete: some sites never answer. */
+function indexLine({ feeds, visited }: IndexStatus): string | null {
+  if (visited * 100 >= feeds * 95) return null
+  return `Index: ${Math.floor((visited * 100) / feeds)}% built`
+}
+
 export function createSearchHandler(deps: SearchDeps): SearchHandler {
   const codes = new Map<string, Issued>()
   /** By query: the site just blocked, to be said on the next page for that search. */
@@ -102,14 +121,28 @@ export function createSearchHandler(deps: SearchDeps): SearchHandler {
   async function search(query: string, mayRate: () => boolean): Promise<Response> {
     if (!query) return show({})
     try {
-      const outcome = await deps.sources.search(query, deps.choice())
+      const [outside, own] = await Promise.all([
+        deps.sources.search(query, deps.choice()),
+        askIndex(deps.index, query)
+      ])
+      const outcome: SourceOutcome = {
+        asked: outside.asked + own.asked,
+        lists: [...outside.lists, ...own.lists],
+        notes: [...outside.notes, ...own.notes]
+      }
       const prefs = deps.prefs()
       // Asking for the AI sites can start a download, which a search of nothing has no use for.
       const results = outcome.asked ? rank(query, outcome.lists, prefs, deps.aiSites()) : []
       const notes = outcome.notes.map((note) =>
         results.length && note.endsWith(NO_REPLY) ? `${note} Showing everything else.` : note
       )
-      const page = { query, results, answers: answersIn(outcome), notes }
+      const page = {
+        query,
+        results,
+        answers: answersIn(outcome),
+        notes,
+        indexLine: indexLine(deps.index.status())
+      }
       // A pending notice is left for a page that can offer its Undo.
       if (!mayRate()) return show(page)
 

@@ -24,6 +24,7 @@ const page = (over: Partial<PageModel> = {}): string =>
     notes: [],
     code: 'c0de',
     notice: null,
+    indexLine: null,
     ...over
   })
 
@@ -190,8 +191,27 @@ describe('renderPage', () => {
     expect(html).toContain('name="site" value="other.example"')
   })
 
+  it('never holds the text a match was judged by', () => {
+    const personal = result({ kind: 'personal', fullText: 'All of the post.' })
+
+    expect(page({ results: [personal] })).not.toContain('All of the post.')
+  })
+
+  it.each([
+    ['results', {}],
+    ['no results', { results: [] }],
+    ['no answers', { results: [], answers: 'none' as const }]
+  ])('ends with how much of the index is built when there are %s', (_name, over) => {
+    const html = page({ notes: ['A source note.'], indexLine: 'Index: 12% <built>', ...over })
+
+    inOrder(html, ['Search Google instead', '<p class="quiet">Index: 12% &lt;built&gt;</p>'])
+    inOrder(html, ['A source note.', 'Index: 12%'])
+  })
+
   it('shows only the focused search box for an empty query', () => {
-    const html = page({ query: '', results: [] })
+    const html = page({ query: '', results: [], indexLine: 'Index: 12% built' })
+
+    expect(html).not.toContain('Index:')
 
     expect(html).toMatch(/<form[^>]*method="get" action="casement:\/\/search\/"/)
     expect(html).toMatch(/<input[^>]*name="q"[^>]*value=""[^>]*autofocus/)

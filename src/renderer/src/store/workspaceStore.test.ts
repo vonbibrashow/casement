@@ -56,6 +56,11 @@ beforeEach(async () => {
     workspace: {
       getSettings: async () => ({ ...inMain }),
       setSettings: async (next: Partial<AppSettings>) => ({ ...Object.assign(inMain, next) }),
+      // Main pauses the index first, and here it cannot delete it.
+      deleteIndex: async () => {
+        inMain.indexPaused = true
+        throw new Error('no')
+      },
       loadApp: async () => ({ version: 3, workspaces: [workspace('a'), workspace('b')], activeWorkspaceId: 'a' }),
       onTabUpdate: () => {},
       onShareUpdate: () => {},
@@ -127,6 +132,11 @@ describe('settings changed outside the window', () => {
     await opening
     expect(useWorkspace.getState().settingsOpen).toBe(true)
     expect(useWorkspace.getState().settings!.blockedSites).toEqual(['a.com', 'b.com'])
+  })
+
+  it('show the pause that comes with deleting the index, even when that fails', async () => {
+    await expect(useWorkspace.getState().deleteIndex()).rejects.toThrow()
+    expect(useWorkspace.getState().settings!.indexPaused).toBe(true)
   })
 
   it('survive an edit made from a stale list', async () => {

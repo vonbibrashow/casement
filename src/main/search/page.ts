@@ -10,6 +10,8 @@ export interface PageModel {
   /** The one-time code the page's Boost, Block and Undo buttons send back. Null leaves them out. */
   code: string | null
   notice: { text: string; undoSite: string } | null
+  /** How much of the app's own index is built, while that is worth saying. */
+  indexLine: string | null
 }
 
 export const PAGE_HEADERS: Record<string, string> = {
@@ -90,7 +92,7 @@ function emptyText(query: string, answers: PageModel['answers']): string {
   return `No results for "${escapeHtml(query)}"${answers === 'some' ? ' from the sources that answered' : ''}.`
 }
 
-function body({ query, results, answers, notes, code, notice }: PageModel): string {
+function body({ query, results, answers, notes, code, notice, indexLine }: PageModel): string {
   const undo =
     notice &&
     code !== null &&
@@ -101,18 +103,19 @@ function body({ query, results, answers, notes, code, notice }: PageModel): stri
       `<span>${escapeHtml(notice.text)}</span>\n${button('clear', 'Undo', `Undo blocking ${notice.undoSite}`)}`
     )
   const noted = notes.map((note) => `<p>${escapeHtml(note)}</p>`)
+  const built = indexLine && `<p class="quiet">${escapeHtml(indexLine)}</p>`
   if (!query) return [undo, ...noted].join('\n')
 
   // URLSearchParams, because encodeURIComponent throws on half of an emoji.
   const google = `https://www.google.com/search?${new URLSearchParams({ q: query })}`
   const elsewhere = `<p><a href="${escapeHtml(google)}">Search Google instead</a></p>`
   if (results.length) {
-    return [undo, elsewhere, ...results.map((result) => card(result, code)), ...noted].join('\n')
+    return [undo, elsewhere, ...results.map((result) => card(result, code)), ...noted, built].join('\n')
   }
   // Whether there are results is then unknown, so the notes speak for themselves.
-  if (answers === 'none') return [undo, ...noted, elsewhere].join('\n')
+  if (answers === 'none') return [undo, ...noted, elsewhere, built].join('\n')
   const empty = `<p>${emptyText(query, answers)}</p>`
-  return [undo, empty, elsewhere, ...noted].join('\n')
+  return [undo, empty, elsewhere, ...noted, built].join('\n')
 }
 
 export function renderPage(model: PageModel): string {

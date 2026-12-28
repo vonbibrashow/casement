@@ -17,7 +17,7 @@ import {
   resolvePermission,
   setPromptWindow
 } from '../security/permissions'
-import { setGuestCheck } from '../search/install'
+import { deleteIndex, searchIndex, setGuestCheck } from '../search/install'
 import { getSettings, setSettings, searchUrlFor } from '../settings'
 import { clearHistory, historyCount, listHistory, removeEntry } from '../history'
 import { IPC } from '@shared/ipc'
@@ -36,6 +36,7 @@ export class WorkspaceManager {
   constructor(private window: BrowserWindow) {
     this.registerIpc()
     this.shares.onChange(() => this.emit(IPC.shareUpdate, this.shares.list()))
+    searchIndex.onStatus((status) => this.emit(IPC.indexStatus, status))
     setGuestCheck((partition) => this.shares.guestsMayControl(partition.replace('persist:panel-', '')))
     // Permission prompts are rendered by this window's chrome.
     setPromptWindow(window)
@@ -164,6 +165,8 @@ export class WorkspaceManager {
 
     ipcMain.handle(IPC.settingsGet, () => getSettings())
     ipcMain.handle(IPC.settingsSet, (_e, next: Partial<AppSettings>) => setSettings(next))
+    ipcMain.handle(IPC.indexGet, () => searchIndex.status())
+    ipcMain.handle(IPC.indexDelete, () => deleteIndex())
     ipcMain.handle(IPC.historyList, (_e, query: string, limit?: number) => listHistory(query, limit))
     ipcMain.handle(IPC.historyClear, () => clearHistory())
     ipcMain.handle(IPC.historyRemove, (_e, id: string) => removeEntry(id))

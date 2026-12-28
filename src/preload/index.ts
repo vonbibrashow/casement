@@ -5,6 +5,7 @@ import type {
   AppState,
   CleanupReport,
   HistoryEntry,
+  IndexStatus,
   LicenseManifest,
   PanelBounds,
   PermissionRequest,
@@ -79,6 +80,15 @@ const api: WorkspaceApi = {
 
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet) as Promise<AppSettings>,
   setSettings: (next: Partial<AppSettings>) => ipcRenderer.invoke(IPC.settingsSet, next) as Promise<AppSettings>,
+
+  getIndexStatus: () => ipcRenderer.invoke(IPC.indexGet) as Promise<IndexStatus>,
+  onIndexStatus: (cb: (status: IndexStatus) => void) => {
+    const listener = (_e: unknown, status: IndexStatus): void => cb(status)
+    ipcRenderer.on(IPC.indexStatus, listener)
+    return () => ipcRenderer.removeListener(IPC.indexStatus, listener)
+  },
+  deleteIndex: () => ipcRenderer.invoke(IPC.indexDelete),
+
   listHistory: (query: string, limit?: number) => ipcRenderer.invoke(IPC.historyList, query, limit) as Promise<HistoryEntry[]>,
   clearHistory: () => ipcRenderer.invoke(IPC.historyClear),
   removeHistoryEntry: (id: string) => ipcRenderer.invoke(IPC.historyRemove, id),

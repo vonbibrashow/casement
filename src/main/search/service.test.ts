@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { IndexStatus } from '@shared/types'
 import { PAGE_HEADERS } from './page'
 import { createSearchHandler, type SearchDeps } from './service'
 import type { SourceChoice } from './sources'
@@ -27,11 +28,14 @@ function setup(found = ['one.example', 'two.example']) {
     lists: [found.map(result)],
     notes: []
   }))
+  const status: IndexStatus = { feeds: 0, visited: 0, posts: 0, bytes: 0, pause: null }
+  const searchIndex = vi.fn<SearchDeps['index']['search']>(async () => [])
   const setPrefs = vi.fn((next: SitePrefs) => {
     prefs = next
   })
   const deps: SearchDeps = {
     sources: { search },
+    index: { search: searchIndex, status: () => status },
     choice: () => CHOICE,
     prefs: () => prefs,
     setPrefs,
@@ -49,7 +53,20 @@ function setup(found = ['one.example', 'two.example']) {
     )
   const code = async (url?: string) => /name="code" value="([0-9a-f]+)"/.exec(await html(url))![1]
 
-  return { deps, panel, handle, get, html, rate, code, search, setPrefs, prefs: () => prefs }
+  return {
+    deps,
+    panel,
+    handle,
+    get,
+    html,
+    rate,
+    code,
+    search,
+    status,
+    searchIndex,
+    setPrefs,
+    prefs: () => prefs
+  }
 }
 
 describe('the search page', () => {
@@ -173,6 +190,111 @@ describe('what the sources answered', () => {
     expect(page).toContain('No sources are switched on.')
     expect(page).not.toContain(FAILED)
     expect(aiSites).not.toHaveBeenCalled()
+  })
+})
+
+describe('the index', () => {
+  const SILENT = 'The index did not respond.'
+  const post = (site: string): SourceResult => ({
+    ...result(site),
+    fullText: 'With butter, and all of the post.',
+    kind: 'personal',
+    facts: ['Personal site', 'Published 2016'],
+    credit: { text: 'Small Web list', url: 'https://list.example/' }
+  })
+  /** As setup, with posts in the index. */
+  function filled(found = ['blog.example']) {
+    const all = setup()
+    Object.assign(all.status, { feeds: 47_000, visited: 47_000, posts: 10 })
+    all.searchIndex.mockResolvedValue(found.map(post))
+    return all
+  }
+
+  it('is ranked together with the outside sources, by the search as it was typed', async () => {
+    const { html, search, searchIndex } = filled()
+
+    const page = await html('casement://search/?q=How+do+I+bake+the+Bread')
+
+    expect(searchIndex.mock.calls).toEqual([['How do I bake the Bread']])
+    expect(search).toHaveBeenCalledOnce()
+    expect(await html()).toMatch(/blog\.example\/bread.*one\.example\/bread.*two\.example\/bread/s)
+    expect(page).not.toContain(SILENT)
+  })
+
+  it('shows its facts, and never all of a post', async () => {
+    const page = await filled().html()
+
+    expect(page).toContain('Personal site · Published 2016 · <a href="https://list.example/">')
+    expect(page).not.toContain('all of the post')
+  })
+
+  it('is asked at the same time as the outside sources', async () => {
+    const { get, search, searchIndex } = filled()
+    search.mockReturnValue(new Promise(() => {}))
+    searchIndex.mockReturnValue(new Promise(() => {}))
+
+    void get()
+    await Promise.resolve()
+
+    expect(search).toHaveBeenCalledOnce()
+    expect(searchIndex).toHaveBeenCalledOnce()
+  })
+
+  it('is no source while it has no posts', async () => {
+    const { html, search, searchIndex, status } = setup()
+    Object.assign(status, { feeds: 47_000, visited: 3 })
+    search.mockResolvedValue({ asked: 0, lists: [], notes: [] })
+
+    expect(await html()).toContain('No sources are switched on.')
+    expect(searchIndex).not.toHaveBeenCalled()
+  })
+
+  it('answers alone when the outside sources are off', async () => {
+    const { html, search } = filled()
+    search.mockResolvedValue({ asked: 0, lists: [], notes: [] })
+
+    expect(await html()).toContain('https://blog.example/bread')
+    expect(await html('casement://search/?q=unrelated')).toContain(
+      '<p>No results for "unrelated".</p>'
+    )
+  })
+
+  it('leaves the other results when it fails, and says so without the reason', async () => {
+    const { html, search, searchIndex } = filled()
+    searchIndex.mockRejectedValue(new Error('secret'))
+
+    const page = await html()
+    expect(page).toContain(`<p>${SILENT} Showing everything else.</p>`)
+    expect(page).toContain('https://one.example/bread')
+    expect(page).not.toContain('secret')
+
+    search.mockResolvedValue({ asked: 1, lists: [[]], notes: [] })
+    const empty = await html()
+    expect(empty).toContain('No results for "bread" from the sources that answered.')
+    expect(empty).toContain(`<p>${SILENT}</p>`)
+  })
+
+  it('shows a page found by another source as well only once', async () => {
+    const page = await filled(['one.example']).html()
+
+    expect(page.split('href="https://one.example/bread"')).toHaveLength(2)
+  })
+
+  it.each([
+    [0, 0, null],
+    [47_517, 0, 'Index: 0% built'],
+    [47_517, 6_176, 'Index: 12% built'],
+    [1000, 949, 'Index: 94% built'],
+    [1000, 950, null],
+    [1000, 1000, null]
+  ])('of %i sites with %i visited gives the line %s', async (feeds, visited, line) => {
+    const { html, status } = setup()
+    Object.assign(status, { feeds, visited })
+
+    const page = await html()
+
+    if (line) expect(page).toContain(`>${line}<`)
+    else expect(page).not.toContain('Index:')
   })
 })
 

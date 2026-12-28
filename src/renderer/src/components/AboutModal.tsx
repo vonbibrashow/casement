@@ -132,6 +132,8 @@ function ModalInner(): JSX.Element {
 
         <p className="border-b border-surface-border px-4 py-2 text-[11px] text-slate-400">
           AI-site blocklist: HUGE AI Blocklist by laylavish (CC0).
+          <br />
+          Site list: Kagi Small Web (MIT).
         </p>
 
         <div className="flex items-center gap-2 border-b border-surface-border px-4 py-2">
