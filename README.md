@@ -76,24 +76,26 @@ To turn it on or off, choose **Search engine** in Settings: *Casement
 (human-first)* or another engine. New tabs have their own setting, **New tab
 page**: `casement://search/` opens Casement search.
 
-It has two sources: Hacker News (`hn.algolia.com`) and Stack Exchange
+It asks two outside sources: Hacker News (`hn.algolia.com`) and Stack Exchange
 (`api.stackexchange.com`, on Stack Overflow, Super User and Seasoned Advice
-unless you pick others, up to five sites). This is not a search of the whole web;
-each results page also has a **Search Google instead** link. Each source can be
-switched off under Settings → Casement search.
+unless you pick others, up to five sites). It also searches its own index of
+personal sites, described below. This is not a search of the whole web;
+each results page also has a **Search Google instead** link. Each outside source
+can be switched off under Settings → Casement search.
 
-A source receives your search words and your network address. No cookies or
-account details are sent. Filler words are usually left out of a question, or of a
-search starting with "best way to": "how to keep cast iron from rusting" is sent as
-"cast iron rusting".
+An outside source receives your search words and your network address. No
+cookies or account details are sent. Filler words are usually left out of a
+question, or of a search starting with "best way to": "how to keep cast iron
+from rusting" is sent as "cast iron rusting".
 
 **How results are ordered.** A result ranks higher the more of your search's
-main words are in its title and text, and the higher its source placed it. A word
-in the title counts twice as much as one found only in the text. Stories and
-questions posted before ChatGPT's release (30 November 2022), and those with
-replies, get a small lift. Results that score under 60% on matching words are
-dropped. One page shows at most five results from one Stack Exchange site or
-from Hacker News's own posts, and two from any other site.
+main words are in its title and text, and the higher its source placed it. A
+word in the title counts twice as much as one found only in the text. Anything
+posted before ChatGPT's release (30 November 2022), stories and questions with
+replies, and posts from the index get a small lift. Results that score under 60%
+on matching words are dropped; a post from the index stays if its title and text
+together hold 60% of them. One page shows at most five results from one Stack
+Exchange site or from Hacker News's own posts, and two from any other site.
 
 Sites on the [HUGE AI Blocklist](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist)
 by laylavish (CC0) are hidden. A copy comes with the app, and a newer one is
@@ -108,6 +110,34 @@ forget-on-exit does not clear them.
 network address. A new search uses one for each site, so about 100 searches with
 the three default sites. After that the page says the limit is used up, and
 Hacker News still works.
+
+**The index of personal sites.** Casement builds an index of its own, on your
+computer, from the public feeds of about 47,500 personal sites on Kagi's
+[Small Web list](https://github.com/kagisearch/smallweb). It holds up to 20 posts
+from each feed, the 10 newest and the 10 oldest: the title, link, date and first
+1,500 characters. It is one file, `search-index.db`, in Casement's data folder.
+Searches in Chinese, Japanese or Thai do not use it.
+
+- **It builds itself while Casement is open,** as long as Casement is your search
+  engine. A first pass takes about 95 days at 500 sites a day, 24 days at 2,000 (the
+  default) and 10 days at 5,000. A day's visits need Casement open for about two
+  hours at 2,000 and five at 5,000. You choose the speed under Settings → Casement
+  search, which also shows how far it is. Each site is visited again after about a
+  month.
+- **It stops growing** at 1 GB, when the drive has under 2 GB free, on battery, while
+  Windows uses a proxy, and when you choose another search engine. What it already
+  holds stays and can still be searched, and it goes on by itself once the reason is
+  gone.
+- **What others see.** Your searches of the index never leave your computer; Hacker
+  News and Stack Exchange still get the words, unless you switch them off. The
+  sites on the list, and GitHub, where the list is kept, see an ordinary request for
+  a public file, with your network address and the name "Casement". It holds no
+  cookies and no search words. On later visits it repeats the version mark the
+  site gave last time, so that an unchanged feed is not sent again.
+- **Pause** stops the visits, and the index can still be searched. **Delete index**
+  removes the file and pauses the index, so that it stays empty until you press
+  **Resume**. Forget-on-exit does not clear it: it holds public posts, not
+  your browsing.
 
 Searches are not added to History. An open results tab is saved with its
 workspace, search words included, and restoring it runs the search again.
@@ -343,10 +373,10 @@ artifacts to a GitHub release tagged `v<version>`. Set `publish.owner`/`repo` in
 
 ## Open-source attribution
 
-Chromium ships under BSD-3-Clause and the npm dependencies under MIT/ISC; all of
-them require their notices to travel with a binary. `npm run licenses` walks the
-production dependency tree and writes `build/licenses.json` (currently 36
-packages, every one with its full licence text), which is packaged into
+Chromium ships under BSD-3-Clause and the npm dependencies under MIT, ISC and
+similar licences; their notices have to travel with a binary. `npm run licenses`
+walks the production dependency tree and writes `build/licenses.json` (currently
+52 packages, all but one with its full licence text), which is packaged into
 `resources/` and shown by **About & Open Source Licences** in the command
 palette. Electron's own `LICENSE.electron.txt` and `LICENSES.chromium.html` ship
 beside the executable and the About screen opens them.
