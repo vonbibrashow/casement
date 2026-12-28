@@ -29,6 +29,8 @@ const CANDIDATES = 60
 const RESULTS = 20
 const PER_SITE = 2
 const WORDS_SEARCHED = 6
+/** Up to so many words, a plain search for every combination is at least as fast. */
+const FEW_WORDS = 4
 const SNIPPET_LENGTH = 300
 const SNIPPET_LEAD = 100
 // No wait is longer than 30 days, unless the clock was wrong. The extra day allows for small
@@ -85,6 +87,13 @@ export function deleteIndex(file: string): void {
   for (const ending of ['-shm', '-wal', '']) rmSync(file + ending, { force: true })
 }
 
+function combinations(items: string[], size: number): string[][] {
+  if (size === 0) return [[]]
+  return items.flatMap((item, i) =>
+    combinations(items.slice(i + 1), size - 1).map((rest) => [item, ...rest])
+  )
+}
+
 /** An FTS5 search for at least so many of the terms. */
 function atLeast(count: number, terms: string[]): string {
   if (count === 1) return `(${terms.join(' OR ')})`
@@ -117,15 +126,24 @@ export function wordSearch(words: string[]): { sql: string; values: string[] } |
   )
   // Rounded first: a product a hair above a whole number would ask for one word too many.
   const needed = Math.ceil(Number((TUNING.minMatch * terms.length).toFixed(6)))
-  // The scores are those of a search for every combination of `needed` words, where a post counts
-  // once for each combination it holds. But bm25 is slow with that many phrases, so it gets each
-  // word once, and the result is multiplied by the number of combinations with that word:
+  const inTitle = `{title} : ${atLeast(1, terms)}`
+  const isIn = 'IN (SELECT rowid FROM words WHERE words MATCH ?)'
+  if (terms.length <= FEW_WORDS) {
+    const every = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
+    return {
+      sql: `SELECT rowid AS post, bm25(words, 4, 1) AS score, rowid ${isIn} AS titled
+        FROM words WHERE words MATCH ?`,
+      values: [inTitle, every.join(' OR ')]
+    }
+  }
+  // The same scores for more words. A post counts once for each combination it holds, but bm25 is
+  // slow with that many phrases. So it gets each word once, and the result is multiplied by the
+  // number of combinations with that word:
   // choose(words in the post - 1, needed - 1), here built up from 1 for each word past `needed`.
   const more = terms.slice(needed).map((_, i) => ({
     search: atLeast(needed + i + 1, terms),
     combinations: choose(needed + i - 1, needed - 2)
   }))
-  const isIn = 'IN (SELECT rowid FROM words WHERE words MATCH ?)'
   const times = ['1', ...more.map((step) => `${step.combinations} * (rowid ${isIn})`)].join(' + ')
   return {
     // The plus sign keeps SQLite from looking up the posts one by one, which takes minutes.
@@ -133,7 +151,7 @@ export function wordSearch(words: string[]): { sql: string; values: string[] } |
       FROM words WHERE words MATCH ? AND +rowid ${isIn}`,
     values: [
       ...more.map((step) => step.search),
-      `{title} : ${atLeast(1, terms)}`,
+      inTitle,
       atLeast(1, terms),
       atLeast(needed, terms)
     ]
