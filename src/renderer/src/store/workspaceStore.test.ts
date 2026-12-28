@@ -8,6 +8,7 @@ let saved: AppState[]
 let reports: CleanupReport[]
 // The main process's copy, which it also changes by itself when a site is blocked on a page.
 let inMain: Partial<AppSettings>
+let endDeletion: { resolve(): void; reject(error: Error): void }
 // Re-imported per test: the store keeps its mirror of native views in module memory.
 let useWorkspace: typeof import('./workspaceStore').useWorkspace
 
@@ -56,10 +57,10 @@ beforeEach(async () => {
     workspace: {
       getSettings: async () => ({ ...inMain }),
       setSettings: async (next: Partial<AppSettings>) => ({ ...Object.assign(inMain, next) }),
-      // Main pauses the index first, and here it cannot delete it.
-      deleteIndex: async () => {
+      // Main pauses the index first.
+      deleteIndex: () => {
         inMain.indexPaused = true
-        throw new Error('no')
+        return new Promise<void>((resolve, reject) => (endDeletion = { resolve, reject }))
       },
       loadApp: async () => ({ version: 3, workspaces: [workspace('a'), workspace('b')], activeWorkspaceId: 'a' }),
       onTabUpdate: () => {},
@@ -134,11 +135,6 @@ describe('settings changed outside the window', () => {
     expect(useWorkspace.getState().settings!.blockedSites).toEqual(['a.com', 'b.com'])
   })
 
-  it('show the pause that comes with deleting the index, even when that fails', async () => {
-    await expect(useWorkspace.getState().deleteIndex()).rejects.toThrow()
-    expect(useWorkspace.getState().settings!.indexPaused).toBe(true)
-  })
-
   it('survive an edit made from a stale list', async () => {
     inMain.blockedSites = ['a.com', 'b.com']
     await useWorkspace.getState().editSites('blockedSites', without('a.com'))
@@ -151,5 +147,49 @@ describe('settings changed outside the window', () => {
     const { editSites } = useWorkspace.getState()
     await Promise.all([editSites('blockedSites', without('a.com')), editSites('blockedSites', without('b.com'))])
     expect(inMain.blockedSites).toEqual(['c.com'])
+  })
+})
+
+describe('deleteIndex', () => {
+  const state = () => useWorkspace.getState()
+  const outcome = async (end: () => void): Promise<void> => {
+    const done = state().deleteIndex()
+    await vi.advanceTimersByTimeAsync(0)
+    end()
+    await done
+  }
+
+  it('shows the pause at once, not only when the deletion is over', async () => {
+    const done = state().deleteIndex()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().settings!.indexPaused).toBe(true)
+    expect(state().indexDeletion).toBe('deleting')
+    endDeletion.resolve()
+    await done
+    expect(state().indexDeletion).toBe('deleted')
+  })
+
+  it.each([
+    ['deleted', () => endDeletion.resolve()],
+    ['failed', () => endDeletion.reject(new Error('no'))]
+  ])('says that it %s until the index is started again', async (result, end) => {
+    await outcome(end)
+    expect(state().indexDeletion).toBe(result)
+    await state().updateSettings({ indexSpeed: 500 })
+    expect(state().indexDeletion).toBe(result)
+    await state().updateSettings({ indexPaused: false })
+    await state().updateSettings({ indexPaused: true })
+    expect(state().indexDeletion).toBe('none')
+  })
+
+  it('stays under way when another setting changes', async () => {
+    inMain.indexPaused = false
+    const done = state().deleteIndex()
+    // Answered before main came to the deletion.
+    inMain.indexPaused = false
+    await state().updateSettings({ indexSpeed: 500 })
+    expect(state().indexDeletion).toBe('deleting')
+    endDeletion.resolve()
+    await done
   })
 })

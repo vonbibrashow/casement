@@ -279,6 +279,70 @@ describe('startIndex', () => {
     expect(page).toContain('Index: 50% built')
   })
 
+  describe('on the search page, before the index has reported anything', () => {
+    const SILENT = 'The index did not respond.'
+    const file = (): string => join(fake.folder, 'search-index.db')
+    function open(query: string): Promise<Response> {
+      let handle!: Handle
+      const protocol = { handle: (_scheme: string, handler: Handle) => (handle = handler) }
+      installed.installSearch({ protocol } as unknown as Session, 'persist:panel-a')
+      return handle(new Request(`casement://search/?q=${query}`))
+    }
+    const useOutside = (on: boolean): void => {
+      Object.assign(fake.settings, { searchHackerNews: on, searchStackExchange: false })
+      fake.hits = [{ objectID: '1', title: 'Rye flour', url: 'https://mill.test/rye' }]
+    }
+
+    describe.each([
+      ['waits to be restarted', 1],
+      ['has failed for good', 4]
+    ])('and %s', (_name, crashes) => {
+      beforeEach(async () => {
+        writeFileSync(file(), '')
+        await start()
+        await pass(0)
+        for (let i = 0; i < crashes; i++) {
+          if (i) await pass(HOUR / 60)
+          forked.at(-1)!.process.emit('exit', 1)
+        }
+      })
+
+      it('says so with the outside sources off', async () => {
+        useOutside(false)
+        const page = await (await open('rye')).text()
+        expect(page).toContain(`<p>${SILENT}</p>`)
+        expect(page).not.toMatch(/No sources|No results/)
+      })
+
+      it('says so beside the results of the others', async () => {
+        useOutside(true)
+        const page = await (await open('rye')).text()
+        expect(page).toContain(`<p>${SILENT} Showing everything else.</p>`)
+        expect(page).toContain('https://mill.test/rye')
+      })
+    })
+
+    it('waits for a slow start, for 3 seconds', async () => {
+      useOutside(false)
+      writeFileSync(file(), '')
+      await start()
+      let page = ''
+      void open('rye').then(async (reply) => (page = await reply.text()))
+      await pass(2999)
+      expect(page).toBe('')
+      await pass(1)
+      expect(page).toContain(SILENT)
+    })
+
+    it('knows of no source in a new profile', async () => {
+      useOutside(false)
+      await start()
+      await pass(0)
+      expect(await (await open('rye')).text()).toContain('No sources are switched on.')
+      expect(forked[0].process.sent).toHaveLength(1)
+    })
+  })
+
   it('pauses the index before deleting it, and keeps it paused when that fails', async () => {
     await start()
     await pass(0)

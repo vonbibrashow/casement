@@ -49,7 +49,8 @@ export class IndexClient {
   private process: IndexProcess | null = null
   private pause: IndexPause | null = 'not-chosen'
   private perDay: IndexSpeed = 2000
-  private counts = NOTHING
+  /** Null until the index has reported some. */
+  private counts: IndexCounts | null = null
   private stopped: StopReason | null = null
   private readonly listeners: ((status: IndexStatus) => void)[] = []
 
@@ -92,8 +93,14 @@ export class IndexClient {
     })
   }
 
+  /** Whether a search is worthwhile: also when an index is there that has not reported yet. */
+  mayHavePosts(): boolean {
+    return this.counts ? this.counts.posts > 0 : this.deps.hasIndex()
+  }
+
   status(): IndexStatus {
-    return { ...this.counts, pause: this.failed ? 'failed' : (this.pause ?? this.stopped) }
+    const pause = this.failed ? 'failed' : (this.pause ?? this.stopped)
+    return { ...(this.counts ?? NOTHING), pause: this.deletion ? 'deleting' : pause }
   }
 
   onStatus(listener: (status: IndexStatus) => void): void {
@@ -123,6 +130,7 @@ export class IndexClient {
     const promise = new Promise<void>((resolve, reject) => (settle = { resolve, reject }))
     this.deletion = { promise, ...settle, startAfter: false, timer }
     process.postMessage({ kind: 'delete' })
+    this.tell()
     return promise
   }
 
@@ -215,7 +223,7 @@ export class IndexClient {
       this.crashed()
       return this.tell()
     }
-    if (code === 0 || !this.deps.hasIndex()) this.counts = NOTHING
+    if (code === 0 || !this.deps.hasIndex()) this.counts = null
     if (code === 0) deletion.resolve()
     else deletion.reject(new Error('The index files could not be deleted'))
     if (deletion.startAfter) this.startIfNeeded()

@@ -102,8 +102,10 @@ interface WorkspaceStore {
   updateSettings(next: Partial<AppSettings>): Promise<void>
   /** Change one list of sites as it is now, not as this window last saw it. */
   editSites(list: SiteList, change: (sites: string[]) => string[]): Promise<void>
-  /** Delete the search index, which also pauses it. Rejects when it could not be deleted. */
+  /** Delete the search index, which also pauses it. */
   deleteIndex(): Promise<void>
+  /** How that went, until the index is started again. */
+  indexDeletion: 'none' | 'deleting' | 'deleted' | 'failed'
 
   /** Real state of the autosave, so the indicator can report a failure. */
   saveState: 'idle' | 'saving' | 'saved' | 'error'
@@ -367,6 +369,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
       const merged = await window.workspace.setSettings(next)
       applyPerformanceSettings(merged)
       set({ settings: merged })
+      if (!merged.indexPaused && get().indexDeletion !== 'deleting') set({ indexDeletion: 'none' })
     },
     editSites(list, change) {
       // One at a time: two quick edits would otherwise start from the same list,
@@ -378,12 +381,16 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => {
       lastSiteEdit = edit.catch(() => {})
       return edit
     },
+    indexDeletion: 'none',
     async deleteIndex() {
-      try {
-        await window.workspace.deleteIndex()
-      } finally {
-        set({ settings: await window.workspace.getSettings() })
-      }
+      set({ indexDeletion: 'deleting' })
+      const outcome = window.workspace.deleteIndex().then(
+        () => 'deleted' as const,
+        () => 'failed' as const
+      )
+      // Main pauses the index first. The deletion itself can take a while.
+      set({ settings: await window.workspace.getSettings() })
+      set({ indexDeletion: await outcome })
     },
 
     shares: [],

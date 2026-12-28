@@ -9,7 +9,11 @@ import type { SitePrefs, SourceResult } from './types'
 export interface SearchDeps {
   sources: Pick<Sources, 'search'>
   /** The app's own index. It limits the time a search takes itself. */
-  index: { search(query: string): Promise<SourceResult[]>; status(): IndexStatus }
+  index: {
+    search(query: string): Promise<SourceResult[]>
+    status(): IndexStatus
+    mayHavePosts(): boolean
+  }
   choice(): SourceChoice
   prefs(): SitePrefs
   setPrefs(next: SitePrefs): void
@@ -27,6 +31,7 @@ const QUERY_LENGTH = 300
 const KEPT = 200
 const OUT_OF_DATE = 'This page is out of date. Please search again.'
 const FAILED_NOTE = 'Something went wrong with this search.'
+const DELETING_NOTE = 'The index is being deleted.'
 const SHARED_NOTE = 'Boost and Block are off while this panel is shared with control.'
 const ACTIONS = ['boost', 'block', 'clear'] as const
 
@@ -77,14 +82,16 @@ function rated({ boosted, blocked }: SitePrefs, action: Action, site: string): S
   return { boosted: others(boosted), blocked: others(blocked) }
 }
 
-function answersIn({ asked, lists }: SourceOutcome): PageModel['answers'] {
-  if (!asked) return 'not asked'
+function answersIn({ asked, lists, notes }: SourceOutcome): PageModel['answers'] {
+  // A note then says why nothing was asked.
+  if (!asked) return notes.length ? 'none' : 'not asked'
   if (!lists.length) return 'none'
   return lists.length < asked ? 'some' : 'all'
 }
 
 async function askIndex(index: SearchDeps['index'], query: string): Promise<SourceOutcome> {
-  if (!index.status().posts) return { asked: 0, lists: [], notes: [] }
+  if (index.status().pause === 'deleting') return { asked: 0, lists: [], notes: [DELETING_NOTE] }
+  if (!index.mayHavePosts()) return { asked: 0, lists: [], notes: [] }
   try {
     return { asked: 1, lists: [await index.search(query)], notes: [] }
   } catch {

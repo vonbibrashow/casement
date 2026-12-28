@@ -329,7 +329,7 @@ describe('visits', () => {
   it.each([DEAD, BROKEN])('after failures like %o wait 1, 2, 4 and 8 days, then 30', async (failure) => {
     store.setFeeds(addresses(2))
     // The other site shows that the connection works.
-    answer = (url) => (url.includes('a0') ? failure : { kind: 'slow-down', retryAfterMs: HOUR })
+    answer = (url) => (url.includes('a0') ? failure : { kind: 'slow-down', retryAfterMs: 12 * HOUR })
     run()
     await pass(80 * DAY)
     const at = requests.filter(({ url }) => url.includes('a0')).map((request) => request.at)

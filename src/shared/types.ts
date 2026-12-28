@@ -125,7 +125,7 @@ export type StopReason =
   | 'no-list'
 
 /** `failed`: its process kept crashing. That lasts until the app restarts. */
-export type IndexPause = StopReason | 'paused' | 'battery' | 'proxy' | 'not-chosen' | 'failed'
+export type IndexPause = StopReason | 'paused' | 'battery' | 'proxy' | 'not-chosen' | 'failed' | 'deleting'
 
 export interface IndexStatus {
   /** Listed feeds. */

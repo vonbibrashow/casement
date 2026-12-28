@@ -15,7 +15,7 @@ import {
 } from '@shared/types'
 import { useWorkspace } from '../store/workspaceStore'
 import { panelIds } from '../layout/tree'
-import { indexCounts, indexState } from './indexText'
+import { indexCounts, indexState, offersResume } from './indexText'
 
 /** Consolidated preferences. Privacy, plugins and licences keep their own
  *  screens; this links out to them rather than duplicating their UI. */
@@ -344,6 +344,7 @@ function Sites({ list, label, sites }: { list: SiteList; label: string; sites: s
 
 function OwnIndex({ settings }: { settings: AppSettings }): JSX.Element {
   const update = useWorkspace((s) => s.updateSettings)
+  const deleting = useWorkspace((s) => s.indexDeletion === 'deleting')
   const [status, setStatus] = useState<IndexStatus | null>(null)
 
   useEffect(() => {
@@ -351,7 +352,7 @@ function OwnIndex({ settings }: { settings: AppSettings }): JSX.Element {
     return window.workspace.onIndexStatus(setStatus)
   }, [])
 
-  const paused = settings.indexPaused
+  const paused = offersResume(settings.indexPaused, status)
   return (
     <>
       <Row
@@ -359,9 +360,10 @@ function OwnIndex({ settings }: { settings: AppSettings }): JSX.Element {
         hint="Visits public feeds from the Small Web list. Your searches of the index stay on this computer."
       >
         <button
-          onClick={() => void update({ indexPaused: !paused })}
+          onClick={() => !deleting && void update({ indexPaused: !paused })}
+          aria-disabled={deleting}
           aria-label={paused ? 'Resume the index' : 'Pause the index'}
-          className="rounded-md bg-surface-raised px-2.5 py-1 text-xs text-slate-200 hover:bg-surface-border"
+          className="rounded-md bg-surface-raised px-2.5 py-1 text-xs text-slate-200 hover:bg-surface-border aria-disabled:opacity-40"
         >
           {paused ? 'Resume' : 'Pause'}
         </button>
@@ -396,30 +398,27 @@ function OwnIndex({ settings }: { settings: AppSettings }): JSX.Element {
 
 function DeleteIndex(): JSX.Element {
   const deleteIndex = useWorkspace((s) => s.deleteIndex)
-  const [step, setStep] = useState<'start' | 'asking' | 'cancelled' | 'deleting' | 'deleted' | 'failed'>('start')
-
-  const remove = (): void => {
-    setStep('deleting')
-    deleteIndex().then(
-      () => setStep('deleted'),
-      () => setStep('failed')
-    )
-  }
+  const deletion = useWorkspace((s) => s.indexDeletion)
+  // Null until it has asked once: only after that may the button take the focus.
+  const [asking, setAsking] = useState<boolean | null>(null)
 
   return (
     <Row label="Delete index" hint="Removes all its posts from this computer, and pauses it so that it stays empty.">
-      {step === 'asking' ? (
+      {asking ? (
         <div role="group" aria-label="Delete the index and pause it?" className="flex items-center gap-2">
           <span className="text-[11px] text-slate-400">Delete the index and pause it?</span>
           <button
-            onClick={remove}
+            onClick={() => {
+              setAsking(false)
+              void deleteIndex()
+            }}
             className="rounded-md bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-500/30"
           >
             Delete
           </button>
           <button
             autoFocus
-            onClick={() => setStep('cancelled')}
+            onClick={() => setAsking(false)}
             className="rounded-md px-2 py-1 text-xs text-slate-400 hover:text-slate-200"
           >
             Cancel
@@ -428,20 +427,20 @@ function DeleteIndex(): JSX.Element {
       ) : (
         // Not disabled while deleting, which would take the keyboard focus away.
         <button
-          autoFocus={step !== 'start'}
-          aria-disabled={step === 'deleting'}
-          onClick={() => step !== 'deleting' && setStep('asking')}
+          autoFocus={asking === false}
+          aria-disabled={deletion === 'deleting'}
+          onClick={() => deletion !== 'deleting' && setAsking(true)}
           className="rounded-md bg-surface-raised px-2.5 py-1 text-xs text-slate-200 hover:bg-surface-border aria-disabled:opacity-40"
         >
-          {step === 'deleting' ? 'Deleting…' : 'Delete index…'}
+          {deletion === 'deleting' ? 'Deleting…' : 'Delete index…'}
         </button>
       )}
-      {step === 'deleted' && (
+      {!asking && deletion === 'deleted' && (
         <p role="status" className="mt-1 text-[11px] text-slate-400">
           Index deleted.
         </p>
       )}
-      {step === 'failed' && (
+      {!asking && deletion === 'failed' && (
         <p role="alert" className="mt-1 w-56 text-[11px] text-amber-300/80">
           The index could not be deleted. It stays paused. Restart Casement and try again.
         </p>

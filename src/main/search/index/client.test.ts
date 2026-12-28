@@ -176,6 +176,37 @@ describe('search', () => {
   })
 })
 
+describe('whether there may be posts', () => {
+  it('is told by the last report', () => {
+    hasIndex = true
+    client.configure(null, 2000)
+    latest().says({ kind: 'status', ...COUNTS, posts: 0, stopped: null })
+    expect(client.mayHavePosts()).toBe(false)
+    latest().says({ kind: 'status', ...COUNTS, stopped: null })
+    latest().exits()
+    expect(client.mayHavePosts()).toBe(true)
+  })
+
+  it('is told by the file until there is a report', () => {
+    client.configure(null, 2000)
+    expect(client.mayHavePosts()).toBe(false)
+    hasIndex = true
+    expect(client.mayHavePosts()).toBe(true)
+    expect(client.status()).toEqual({ ...NONE, pause: null })
+  })
+
+  it('is not known from the time before a deletion', () => {
+    client.configure(null, 2000)
+    latest().says({ kind: 'status', ...COUNTS, stopped: null })
+    void client.deleteIndex()
+    latest().exits(0)
+    expect(client.mayHavePosts()).toBe(false)
+    // A new one that has not said anything yet.
+    hasIndex = true
+    expect(client.mayHavePosts()).toBe(true)
+  })
+})
+
 describe('a crash', () => {
   beforeEach(() => {
     hasIndex = true
@@ -269,6 +300,7 @@ describe('deleteIndex', () => {
     client.onStatus((status) => seen.push(status))
     const done = watch(client.deleteIndex())
     expect(latest().sent.at(-1)).toEqual({ kind: 'delete' })
+    expect(seen).toEqual([{ ...COUNTS, pause: 'deleting' }])
     client.configure('paused', 2000)
     await expect(client.search('rye')).resolves.toEqual([])
     expect(done()).toBe('waiting')

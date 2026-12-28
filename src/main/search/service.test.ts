@@ -29,13 +29,14 @@ function setup(found = ['one.example', 'two.example']) {
     notes: []
   }))
   const status: IndexStatus = { feeds: 0, visited: 0, posts: 0, bytes: 0, pause: null }
+  const mayHavePosts = vi.fn(() => false)
   const searchIndex = vi.fn<SearchDeps['index']['search']>(async () => [])
   const setPrefs = vi.fn((next: SitePrefs) => {
     prefs = next
   })
   const deps: SearchDeps = {
     sources: { search },
-    index: { search: searchIndex, status: () => status },
+    index: { search: searchIndex, status: () => status, mayHavePosts },
     choice: () => CHOICE,
     prefs: () => prefs,
     setPrefs,
@@ -64,6 +65,7 @@ function setup(found = ['one.example', 'two.example']) {
     search,
     status,
     searchIndex,
+    mayHavePosts,
     setPrefs,
     prefs: () => prefs
   }
@@ -206,6 +208,7 @@ describe('the index', () => {
   function filled(found = ['blog.example']) {
     const all = setup()
     Object.assign(all.status, { feeds: 47_000, visited: 47_000, posts: 10 })
+    all.mayHavePosts.mockReturnValue(true)
     all.searchIndex.mockResolvedValue(found.map(post))
     return all
   }
@@ -272,6 +275,33 @@ describe('the index', () => {
     const empty = await html()
     expect(empty).toContain('No results for "bread" from the sources that answered.')
     expect(empty).toContain(`<p>${SILENT}</p>`)
+  })
+
+  it('is not taken for switched off when it alone was asked and failed', async () => {
+    const { html, search, searchIndex } = filled()
+    search.mockResolvedValue({ asked: 0, lists: [], notes: [] })
+    searchIndex.mockRejectedValue(new Error('secret'))
+
+    const page = await html()
+
+    expect(page).toContain(`<p>${SILENT}</p>`)
+    expect(page).not.toMatch(/No sources|No results/)
+  })
+
+  it('is not asked while it is being deleted, and the page claims no more than that', async () => {
+    const { html, search, searchIndex, status } = filled()
+    status.pause = 'deleting'
+    const note = '<p>The index is being deleted.</p>'
+
+    const page = await html()
+    expect(page).toContain(note)
+    expect(page).toContain('https://one.example/bread')
+
+    search.mockResolvedValue({ asked: 0, lists: [], notes: [] })
+    const alone = await html()
+    expect(alone).toContain(note)
+    expect(alone).not.toMatch(/No sources|No results/)
+    expect(searchIndex).not.toHaveBeenCalled()
   })
 
   it('shows a page found by another source as well only once', async () => {
