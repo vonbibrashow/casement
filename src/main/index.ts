@@ -9,7 +9,7 @@ import { initUpdater, scheduleBackgroundCheck } from './updater'
 import { flushHistory, pruneExpired } from './history'
 import { pendingWrites } from './atomicWrite'
 import { closeEverything, quitHandler } from './quit'
-import { registerSearchScheme } from './search/install'
+import { registerSearchScheme, startIndex } from './search/install'
 
 // No native menu: our own keymap owns Ctrl+R / Ctrl+W etc. so they act on the
 // active tab/panel instead of reloading or closing the chrome window.
@@ -62,6 +62,7 @@ app.whenReady().then(() => {
   // Before a window can save a workspace: having none is what marks a new install.
   getSettings()
   createWindow()
+  startIndex()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

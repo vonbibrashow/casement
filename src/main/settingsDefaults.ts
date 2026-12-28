@@ -1,5 +1,5 @@
 import { siteName, stackExchangeName } from '@shared/host'
-import { DEFAULT_URL, MAX_STACK_EXCHANGE_SITES, type AppSettings } from '@shared/types'
+import { DEFAULT_URL, INDEX_SPEEDS, MAX_STACK_EXCHANGE_SITES, type AppSettings } from '@shared/types'
 
 // What the settings are before the user changes any, and which values are allowed.
 
@@ -13,6 +13,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   stackExchangeSites: ['stackoverflow', 'superuser', 'cooking'],
   boostedSites: [],
   blockedSites: [],
+  indexSpeed: 2000,
+  indexPaused: false,
   autoHideChrome: false,
   autoHideToolbar: false,
   toolbarPinned: false,
@@ -66,9 +68,10 @@ function parseObject(raw: string): Partial<AppSettings> | null {
 
 function withSaved(defaults: AppSettings, saved: Partial<AppSettings>): AppSettings {
   const settings = { ...defaults, ...saved }
-  for (const key of ['searchHackerNews', 'searchStackExchange'] as const) {
+  for (const key of ['searchHackerNews', 'searchStackExchange', 'indexPaused'] as const) {
     if (typeof settings[key] !== 'boolean') settings[key] = defaults[key]
   }
+  if (!INDEX_SPEEDS.includes(settings.indexSpeed)) settings.indexSpeed = defaults.indexSpeed
   for (const key of ['stackExchangeSites', 'boostedSites', 'blockedSites'] as const) {
     if (!Array.isArray(settings[key])) settings[key] = defaults[key]
   }

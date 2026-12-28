@@ -15,7 +15,11 @@ export default defineConfig({
     resolve: { alias: shared },
     build: {
       rollupOptions: {
-        input: { index: resolve('src/main/index.ts') }
+        input: {
+          index: resolve('src/main/index.ts'),
+          // Runs in a process of its own. What it shares with index must not import electron.
+          indexer: resolve('src/main/search/index/process.ts')
+        }
       }
     }
   },

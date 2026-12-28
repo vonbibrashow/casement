@@ -9,7 +9,9 @@ const NEW_FIELDS = {
   searchStackExchange: true,
   stackExchangeSites: ['stackoverflow', 'superuser', 'cooking'],
   boostedSites: [],
-  blockedSites: []
+  blockedSites: [],
+  indexSpeed: 2000,
+  indexPaused: false
 }
 
 const read = (saved: unknown): AppSettings => initialSettings(JSON.stringify(saved), true).settings
@@ -53,13 +55,20 @@ describe('initialSettings', () => {
       searchStackExchange: 0,
       stackExchangeSites: 'cooking',
       boostedSites: null,
-      blockedSites: { a: 1 }
+      blockedSites: { a: 1 },
+      indexSpeed: '500',
+      indexPaused: 1
     }
     expect(read(wrong)).toMatchObject(NEW_FIELDS)
   })
 
+  it('takes only the index speeds there are', () => {
+    expect(read({ indexSpeed: 3000 }).indexSpeed).toBe(2000)
+    for (const indexSpeed of [500, 2000, 5000]) expect(read({ indexSpeed })).toMatchObject({ indexSpeed })
+  })
+
   it('keeps choices to turn sources off, and an empty site list', () => {
-    const off = { searchHackerNews: false, searchStackExchange: false, stackExchangeSites: [] }
+    const off = { searchHackerNews: false, searchStackExchange: false, stackExchangeSites: [], indexPaused: true }
     expect(read(off)).toMatchObject(off)
   })
 

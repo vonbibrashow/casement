@@ -1,17 +1,37 @@
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Session } from 'electron'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppSettings } from '@shared/types'
 
 const fake = vi.hoisted(() => ({
   settings: {} as Partial<AppSettings>,
   asked: [] as string[],
-  hits: [] as object[]
+  hits: [] as object[],
+  settingsChanged: () => {},
+  folder: '',
+  app: null as unknown as EventEmitter,
+  power: null as unknown as EventEmitter,
+  onBattery: false,
+  proxy: async (_url: string) => 'DIRECT',
+  fork: (..._args: unknown[]): unknown => null
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: () => '' },
+  app: {
+    getPath: () => fake.folder,
+    on: (event: string, listener: () => void) => fake.app.on(event, listener)
+  },
+  powerMonitor: {
+    isOnBatteryPower: () => fake.onBattery,
+    on: (event: string, listener: () => void) => fake.power.on(event, listener)
+  },
+  utilityProcess: { fork: (...args: unknown[]) => fake.fork(...args) },
   protocol: {},
   session: {
+    defaultSession: { resolveProxy: (url: string) => fake.proxy(url) },
     fromPartition: () => ({
       fetch: async (address: string) => {
         const url = new URL(address)
@@ -24,7 +44,8 @@ vi.mock('electron', () => ({
 vi.mock('./aiSites', () => ({ createAiSites: () => () => new Set() }))
 vi.mock('../settings', () => ({
   getSettings: () => fake.settings,
-  setSettings: (next: Partial<AppSettings>) => Object.assign(fake.settings, next)
+  setSettings: (next: Partial<AppSettings>) => Object.assign(fake.settings, next),
+  onSettingsChange: (listener: () => void) => (fake.settingsChanged = listener)
 }))
 
 import { installSearch, setGuestCheck } from './install'
@@ -103,4 +124,130 @@ it('refuses Block only in the panel that guests may control, and only for as lon
   controlled = ''
   expect((await block(handle, await open(handle))).status).toBe(303)
   expect(fake.settings.blockedSites).toEqual(['mill.test'])
+})
+
+describe('startIndex', () => {
+  const HOUR = 60 * 60 * 1000
+  let forked: { args: unknown[]; process: EventEmitter & { sent: unknown[]; kill(): void } }[]
+  let client: typeof import('./install').searchIndex
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    fake.folder = mkdtempSync(join(tmpdir(), 'casement-install-'))
+    fake.app = new EventEmitter()
+    fake.power = new EventEmitter()
+    fake.onBattery = false
+    fake.proxy = async () => 'DIRECT'
+    forked = []
+    fake.fork = (...args) => {
+      const sent: unknown[] = []
+      const process = Object.assign(new EventEmitter(), {
+        sent,
+        postMessage: (message: unknown) => sent.push(message),
+        kill: vi.fn()
+      })
+      forked.push({ args, process })
+      return process
+    }
+    Object.assign(fake.settings, { searchEngine: 'casement', indexPaused: false, indexSpeed: 2000 })
+  })
+  afterEach(() => {
+    fake.app.emit('will-quit')
+    vi.useRealTimers()
+    rmSync(fake.folder, { recursive: true })
+  })
+
+  const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  async function start(): Promise<void> {
+    vi.resetModules()
+    const { searchIndex, startIndex } = await import('./install')
+    client = searchIndex
+    startIndex()
+  }
+  const change = (next: Partial<AppSettings>): void => {
+    Object.assign(fake.settings, next)
+    fake.settingsChanged()
+  }
+
+  it('starts the process with its output ignored, on the file in the profile', async () => {
+    await start()
+    await pass(0)
+    expect(forked).toHaveLength(1)
+    expect(forked[0].args).toEqual([
+      expect.stringMatching(/indexer\.js$/),
+      [join(fake.folder, 'search-index.db')],
+      expect.objectContaining({ stdio: 'ignore' })
+    ])
+    expect(forked[0].process.sent).toEqual([{ kind: 'configure', run: true, perDay: 2000 }])
+    // Without a listener this would throw here, in the main process.
+    forked[0].process.emit('error', 'FatalError', '', '')
+  })
+
+  it('lets nothing run before the proxy is known', async () => {
+    writeFileSync(join(fake.folder, 'search-index.db'), '')
+    let reply = (_proxy: string): void => {}
+    fake.proxy = () => new Promise((resolve) => (reply = resolve))
+    await start()
+    await pass(HOUR / 2)
+    expect(client.status().pause).toBe('proxy')
+    expect(forked[0].process.sent).toEqual([{ kind: 'configure', run: false, perDay: 2000 }])
+    reply('DIRECT')
+    await pass(0)
+    expect(client.status().pause).toBeNull()
+  })
+
+  it.each([
+    ['a proxy', async () => 'PROXY 127.0.0.1:8080'],
+    ['a proxy that may be skipped', async () => 'DIRECT;PROXY 127.0.0.1:8080'],
+    ['no answer', async () => Promise.reject(new Error('no'))]
+  ])('stays off with %s', async (_name, proxy) => {
+    fake.proxy = proxy
+    await start()
+    await pass(0)
+    expect(client.status().pause).toBe('proxy')
+    expect(forked).toHaveLength(0)
+  })
+
+  it('looks at the proxy every hour', async () => {
+    await start()
+    await pass(0)
+    fake.proxy = async () => 'PROXY 127.0.0.1:8080'
+    await pass(HOUR)
+    expect(client.status().pause).toBe('proxy')
+    fake.proxy = async () => 'DIRECT'
+    await pass(HOUR)
+    expect(client.status().pause).toBeNull()
+  })
+
+  it('follows the battery and the settings at once', async () => {
+    await start()
+    await pass(0)
+    fake.onBattery = true
+    fake.power.emit('on-battery')
+    expect(client.status().pause).toBe('battery')
+    fake.onBattery = false
+    fake.power.emit('on-ac')
+    expect(client.status().pause).toBeNull()
+    change({ indexSpeed: 500 })
+    expect(forked[0].process.sent.at(-1)).toEqual({ kind: 'configure', run: true, perDay: 500 })
+    change({ indexPaused: true })
+    expect(forked[0].process.sent.at(-1)).toEqual({ kind: 'configure', run: false, perDay: 500 })
+  })
+
+  it('starts nothing for another search engine until Casement is chosen', async () => {
+    fake.settings.searchEngine = 'google'
+    await start()
+    await pass(HOUR)
+    expect(forked).toHaveLength(0)
+    change({ searchEngine: 'casement' })
+    expect(forked).toHaveLength(1)
+  })
+
+  it('ends everything when the app quits', async () => {
+    await start()
+    await pass(0)
+    fake.app.emit('will-quit')
+    expect(forked[0].process.kill).toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

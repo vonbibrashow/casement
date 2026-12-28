@@ -12,6 +12,7 @@ import { cleanSettings, initialSettings } from './settingsDefaults'
 const filePath = (): string => join(app.getPath('userData'), 'settings.json')
 
 let cache: AppSettings | null = null
+const listeners: (() => void)[] = []
 
 export function getSettings(): AppSettings {
   if (cache) return cache
@@ -25,7 +26,13 @@ export function getSettings(): AppSettings {
 export function setSettings(next: Partial<AppSettings>): AppSettings {
   cache = cleanSettings({ ...getSettings(), ...next })
   write(cache)
+  for (const listener of listeners) listener()
   return cache
+}
+
+/** Called after every change, when getSettings() already gives the new ones. */
+export function onSettingsChange(listener: () => void): void {
+  listeners.push(listener)
 }
 
 /** Null only when there is no file: one that cannot be read is not a new install. */

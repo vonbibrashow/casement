@@ -124,6 +124,25 @@ export type StopReason =
   | 'up-to-date'
   | 'no-list'
 
+/** `failed`: its process kept crashing. That lasts until the app restarts. */
+export type IndexPause = StopReason | 'paused' | 'battery' | 'proxy' | 'not-chosen' | 'failed'
+
+export interface IndexStatus {
+  /** Listed feeds. */
+  feeds: number
+  /** Feeds tried at least once. */
+  visited: number
+  posts: number
+  /** Size on disk. */
+  bytes: number
+  /** Null while feeds are being visited. */
+  pause: IndexPause | null
+}
+
+export const INDEX_SPEEDS = [500, 2000, 5000] as const
+/** Feeds visited per day at most. */
+export type IndexSpeed = (typeof INDEX_SPEEDS)[number]
+
 /**
  * Where the workspace switcher lives. `toolbar` drops the side rail entirely
  * and folds switching into the workspace name in the top bar, which already
@@ -174,6 +193,9 @@ export interface AppSettings {
   boostedSites: string[]
   /** Sites Casement search never shows. */
   blockedSites: string[]
+  indexSpeed: IndexSpeed
+  /** Keeps the search index from growing. It can still be searched. */
+  indexPaused: boolean
   /** Collapse each panel's tabs + address bar until the top edge is hovered. */
   autoHideChrome: boolean
   /** Collapse the workspace toolbar until the window's top edge is hovered. */

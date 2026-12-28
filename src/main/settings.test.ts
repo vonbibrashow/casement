@@ -79,6 +79,15 @@ it('cleans and saves what is set', async () => {
   expect(JSON.parse(readFileSync(inProfile('settings.json'), 'utf8'))).toMatchObject(expected)
 })
 
+it('tells of a change once it applies', async () => {
+  const { getSettings, onSettingsChange, setSettings } = await start()
+  const seen: boolean[] = []
+  onSettingsChange(() => seen.push(getSettings().indexPaused))
+  setSettings({ indexPaused: true })
+  setSettings({ indexPaused: false })
+  expect(seen).toEqual([true, false])
+})
+
 it('keeps a blocked site with an underscore after a restart', async () => {
   ;(await start()).setSettings({ blockedSites: ['my_blog.example.com'] })
   expect((await start()).getSettings().blockedSites).toEqual(['my_blog.example.com'])
