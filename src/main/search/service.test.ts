@@ -304,6 +304,14 @@ describe('the index', () => {
     expect(searchIndex).not.toHaveBeenCalled()
   })
 
+  it('does not say how much is built while it is being deleted', async () => {
+    const { html, status } = setup()
+    Object.assign(status, { feeds: 47_517, visited: 6_176 })
+    expect(await html()).toContain('Index: 12% built')
+    status.pause = 'deleting'
+    expect(await html()).not.toContain('Index:')
+  })
+
   it('shows a page found by another source as well only once', async () => {
     const page = await filled(['one.example']).html()
 

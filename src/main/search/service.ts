@@ -100,8 +100,8 @@ async function askIndex(index: SearchDeps['index'], query: string): Promise<Sour
 }
 
 /** Null without an index, and once it is as good as complete: some sites never answer. */
-function indexLine({ feeds, visited }: IndexStatus): string | null {
-  if (visited * 100 >= feeds * 95) return null
+function indexLine({ feeds, visited, pause }: IndexStatus): string | null {
+  if (pause === 'deleting' || visited * 100 >= feeds * 95) return null
   return `Index: ${Math.floor((visited * 100) / feeds)}% built`
 }
 
