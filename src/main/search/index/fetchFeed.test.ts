@@ -39,9 +39,17 @@ const get = (url: string, options: FetchOptions = {}) =>
 const namesLeadTo = (...addresses: string[]) => {
   const found: LookupAddress[] = addresses.map((address) => ({ address, family: 4 }))
   const lookup = (_host: string, options: LookupOptions, done: (...results: unknown[]) => void) =>
-    options.all ? done(null, found) : done(null, found[0].address, found[0].family)
+    // Later, as in real life, where an error thrown by `done` has nobody to catch it.
+    setImmediate(() =>
+      options.all ? done(null, found) : done(null, found[0].address, found[0].family)
+    )
   vi.spyOn(dns, 'lookup').mockImplementation(lookup as never)
 }
+
+const onNetworks = (...cidrs: string[]) =>
+  vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+    'Wi-Fi': cidrs.map((cidr) => ({ address: cidr.split('/')[0], cidr }) as NetworkInterfaceInfo)
+  })
 
 const lookupFails = (code: string) => {
   const lookup = (_host: string, _options: LookupOptions, done: (error: Error) => void) =>
@@ -79,6 +87,9 @@ describe('isPublicAddress', () => {
     '::ffff:c0a8:101',
     '::192.168.1.1',
     '64:ff9b::c0a8:101',
+    '64:ff9b::7f00:1',
+    '64:ff9b::a9fe:a9fe',
+    '64:ff9b::1:808:808',
     '64:ff9b:1::c0a8:101',
     '2001::1',
     '2001:db8::1',
@@ -91,19 +102,27 @@ describe('isPublicAddress', () => {
     '127.1'
   ])('refuses %s', (ip) => expect(isPublicAddress(ip)).toBe(false))
 
-  it.each(['93.184.215.14', '172.32.0.1', '100.128.0.1', '2606:4700::1111', '2a00:1450::1'])(
-    'allows %s',
-    (ip) => expect(isPublicAddress(ip)).toBe(true)
-  )
+  it.each([
+    '93.184.215.14',
+    '172.32.0.1',
+    '100.128.0.1',
+    '2606:4700::1111',
+    '2a00:1450::1',
+    '64:ff9b::808:808'
+  ])('allows %s', (ip) => expect(isPublicAddress(ip)).toBe(true))
 
   // Home devices often have worldwide IPv6 addresses, the router's usually ending in ::1.
   it("refuses addresses on this computer's own networks, even worldwide ones", () => {
-    const network = { address: '2a00:1:2:3::77', cidr: '2a00:1:2:3::77/64', family: 'IPv6' }
-    vi.spyOn(os, 'networkInterfaces').mockReturnValue({
-      'Wi-Fi': [network as NetworkInterfaceInfo]
-    })
+    onNetworks('2a00:1:2:3::77/64', '93.184.215.14/24')
     expect(isPublicAddress('2a00:1:2:3::1')).toBe(false)
     expect(isPublicAddress('2a00:1:2:4::1')).toBe(true)
+    expect(isPublicAddress('93.184.215.1')).toBe(false)
+    expect(isPublicAddress('93.184.216.1')).toBe(true)
+    // The same two through NAT64.
+    expect(isPublicAddress('64:ff9b::5db8:d701')).toBe(false)
+    expect(isPublicAddress('64:ff9b::5db8:d801')).toBe(true)
+    onNetworks('64:ff9b::808:101/120')
+    expect(isPublicAddress('64:ff9b::808:102')).toBe(false)
   })
 })
 
@@ -124,6 +143,34 @@ describe('the local network', () => {
     expect(await fetchFeed(`http://blog.example:${port}/`)).toEqual(REFUSED)
     namesLeadTo('93.184.215.14', '127.0.0.1')
     expect(await fetchFeed(`http://blog.example:${port}/`)).toEqual(REFUSED)
+    expect(sockets).toHaveLength(0)
+  })
+
+  it('is looked up once a visit, and names with over 32 addresses are refused', async () => {
+    const { port, sockets } = await serve()
+    const url = `http://blog.example:${port}/`
+    const networks = onNetworks('192.168.1.5/24')
+    namesLeadTo(...Array(31).fill('93.184.215.14'), '127.0.0.1')
+    expect(await fetchFeed(url)).toEqual(REFUSED)
+    expect(networks).toHaveBeenCalledTimes(1)
+    expect(sockets).toHaveLength(0)
+    namesLeadTo(...Array(32).fill('127.0.0.1'))
+    expect(await get(url)).toMatchObject({ kind: 'ok' })
+    namesLeadTo(...Array(33).fill('127.0.0.1'))
+    expect(await get(url)).toEqual(REFUSED)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('is not reached when the check itself fails, or a name has no address', async () => {
+    const { port, sockets } = await serve()
+    const url = `http://blog.example:${port}/`
+    const fails = () => {
+      throw Object.assign(new Error('broken'), { code: 'ECONNRESET' })
+    }
+    namesLeadTo('127.0.0.1')
+    expect(await get(url, { allowAddress: fails, timeLimitMs: 300 })).toEqual(REFUSED)
+    namesLeadTo()
+    expect(await get(url, { timeLimitMs: 300 })).toEqual(REFUSED)
     expect(sockets).toHaveLength(0)
   })
 
@@ -268,6 +315,35 @@ describe('a reply', () => {
   })
 })
 
+describe('a reply that does not say how long it is', () => {
+  const start = 'HTTP/1.1 200 OK\r\nETag: "abc"\r\n\r\n<rss><item/>'
+
+  it('is complete when the site closes the connection', async () => {
+    const { url } = await serve((request) => request.socket.end(`${start}</rss>`))
+    const result = await get(url)
+    expect(result.kind === 'ok' && result.body.toString()).toBe('<rss><item/></rss>')
+  })
+
+  it('fails when it stalls or trickles past the time limit', async () => {
+    const stalled = await serve((request) => request.socket.write(start))
+    expect(await get(stalled.url, { timeLimitMs: 300 })).toEqual(REFUSED)
+    const slow = await serve(({ socket }) => {
+      socket.write(start)
+      const timer = setInterval(() => socket.write('.'), 20)
+      socket.on('error', () => {}).on('close', () => clearInterval(timer))
+    })
+    expect(await get(slow.url, { timeLimitMs: 300 })).toEqual(REFUSED)
+  })
+
+  it('fails when the connection is reset', async () => {
+    const { url } = await serve(({ socket }) => {
+      socket.write(start)
+      setTimeout(() => socket.resetAndDestroy(), 50)
+    })
+    expect(await get(url)).toEqual(REFUSED)
+  })
+})
+
 describe('a request', () => {
   it('names Casement and carries no cookie, also after a reply that set one', async () => {
     const { url, requests } = await serve((request, response) => {
@@ -311,6 +387,12 @@ describe('a site that asks for a pause', () => {
     expect(await pause(status)).toEqual({ kind: 'slow-down', retryAfterMs: null })
     expect(await pause(status, 'soon')).toEqual({ kind: 'slow-down', retryAfterMs: null })
     expect(await pause(status, '120')).toEqual({ kind: 'slow-down', retryAfterMs: 120_000 })
+  })
+
+  it('is held to 30 days', async () => {
+    const longest = { kind: 'slow-down', retryAfterMs: 30 * 24 * 60 * 60 * 1000 }
+    expect(await pause(429, '9'.repeat(400))).toEqual(longest)
+    expect(await pause(429, 'Fri, 31 Dec 9999 00:00:00 GMT')).toEqual(longest)
   })
 
   it('may name a date', async () => {

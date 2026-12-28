@@ -36,6 +36,9 @@ export interface FetchOptions {
 const MAX_BYTES = 5 * 1024 * 1024
 const TIME_LIMIT_MS = 12_000
 const MAX_REDIRECTS = 5
+// Real sites have a few. Checking thousands would only hold the program up.
+const MAX_ADDRESSES = 32
+const LONGEST_PAUSE_MS = 30 * 24 * 60 * 60 * 1000
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 const NO_CONNECTION = new Set([
   'EAI_AGAIN',
@@ -60,8 +63,14 @@ function blockList(...subnets: string[]): net.BlockList {
   return list
 }
 
+/** Networks that have only IPv6 reach IPv4 sites through this prefix (NAT64). */
+function throughNat64(subnetV4: string): string {
+  const [address, prefix] = subnetV4.split('/')
+  return `64:ff9b::${address}/${96 + Number(prefix)}`
+}
+
 // Private, local, multicast and other ranges that no web site is served from.
-const NOT_PUBLIC_V4 = blockList(
+const NOT_PUBLIC_V4 = [
   '0.0.0.0/8',
   '10.0.0.0/8',
   '100.64.0.0/10',
@@ -77,27 +86,35 @@ const NOT_PUBLIC_V4 = blockList(
   '203.0.113.0/24',
   '224.0.0.0/4',
   '240.0.0.0/4'
-)
+]
+// Tunnels, which can also lead to an IPv4 address, and addresses for documentation.
+const NOT_PUBLIC_V6 = ['2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20']
+const NOT_PUBLIC = blockList(...NOT_PUBLIC_V4, ...NOT_PUBLIC_V4.map(throughNat64), ...NOT_PUBLIC_V6)
 
 // All worldwide IPv6 addresses are in here, so everything else is refused, including
-// the forms that hold an IPv4 address.
-const WORLDWIDE_V6 = blockList('2000::/3')
-// Tunnels, which can also lead to an IPv4 address, and addresses for documentation.
-const NOT_PUBLIC_V6 = blockList('2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20')
+// the other forms that hold an IPv4 address.
+const WORLDWIDE_V6 = blockList('2000::/3', '64:ff9b::/96')
 
-// Devices at home usually have worldwide IPv6 addresses, so the ranges above miss them.
-function onOwnNetwork(ip: string, family: 'ipv4' | 'ipv6'): boolean {
-  const networks = Object.values(os.networkInterfaces()).flatMap((list) => list ?? [])
-  return blockList(...networks.flatMap(({ cidr }) => cidr ?? [])).check(ip, family)
+/** Reads this computer's networks once, as that takes some milliseconds. */
+function publicAddressCheck(): (ip: string) => boolean {
+  // Devices at home usually have worldwide IPv6 addresses, so the ranges above miss them.
+  const own = Object.values(os.networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .flatMap(({ cidr }) => cidr ?? [])
+  const ownV4 = own.filter((cidr) => !cidr.includes(':'))
+  const ownNetworks = blockList(...own, ...ownV4.map(throughNat64))
+
+  return (ip) => {
+    // An address with a zone, such as fe80::1%eth0, only means something on a local network.
+    if (!net.isIP(ip) || ip.includes('%')) return false
+    const family = net.isIPv4(ip) ? 'ipv4' : 'ipv6'
+    if (family === 'ipv6' && !WORLDWIDE_V6.check(ip, family)) return false
+    return !NOT_PUBLIC.check(ip, family) && !ownNetworks.check(ip, family)
+  }
 }
 
 export function isPublicAddress(ip: string): boolean {
-  if (net.isIPv4(ip)) return !NOT_PUBLIC_V4.check(ip, 'ipv4') && !onOwnNetwork(ip, 'ipv4')
-  // An address with a zone, such as fe80::1%eth0, only means something on a local network.
-  if (!net.isIPv6(ip) || ip.includes('%')) return false
-  return (
-    WORLDWIDE_V6.check(ip, 'ipv6') && !NOT_PUBLIC_V6.check(ip, 'ipv6') && !onOwnNetwork(ip, 'ipv6')
-  )
+  return publicAddressCheck()(ip)
 }
 
 /** Sends one request. Settles once the reply's headers are in; `signal` ends the body too. */
@@ -112,8 +129,14 @@ function send(
   const lookup: LookupFunction = (host, options, done) =>
     dns.lookup(host, options, (error, found, family) => {
       if (error) return done(error, found, family)
-      const ips = typeof found === 'string' ? [found] : found.map(({ address }) => address)
-      done(ips.every(allow) ? null : new Error('address refused'), found, family)
+      let allowed = false
+      try {
+        const ips = typeof found === 'string' ? [found] : found.map(({ address }) => address)
+        allowed = ips.length > 0 && ips.length <= MAX_ADDRESSES && ips.every(allow)
+      } catch {
+        // Nothing would catch an error thrown from here, and it would end the process.
+      }
+      done(allowed ? null : new Error('address refused'), found, family)
     })
 
   return new Promise((resolve, reject) => {
@@ -131,7 +154,12 @@ function send(
   })
 }
 
-async function read(response: IncomingMessage, maxBytes: number): Promise<Buffer> {
+async function read(
+  response: IncomingMessage,
+  maxBytes: number,
+  signal: AbortSignal
+): Promise<Buffer> {
+  const { socket } = response
   const encoding = (response.headers['content-encoding'] ?? '').trim().toLowerCase()
   const unpack =
     encoding === 'gzip' || encoding === 'x-gzip'
@@ -152,19 +180,20 @@ async function read(response: IncomingMessage, maxBytes: number): Promise<Buffer
       chunks.push(chunk)
     }
   })
+  // A reply that gave no length counts as finished however its connection ended.
+  signal.throwIfAborted()
+  if (socket.errored) throw socket.errored
   return Buffer.concat(chunks)
 }
 
 function retryAfterMs(value: string | undefined): number | null {
   if (!value) return null
-  if (/^\d+$/.test(value)) return Number(value) * 1000
-  const date = Date.parse(value)
-  return Number.isNaN(date) ? null : Math.max(0, date - Date.now())
+  const wait = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isNaN(wait) ? null : Math.min(Math.max(0, wait), LONGEST_PAUSE_MS)
 }
 
 export async function fetchFeed(address: string, options: FetchOptions = {}): Promise<FetchResult> {
   const { etag, lastModified, maxBytes = MAX_BYTES, timeLimitMs = TIME_LIMIT_MS } = options
-  const allow = options.allowAddress ?? isPublicAddress
   const signal = AbortSignal.timeout(timeLimitMs)
   const headers: OutgoingHttpHeaders = { 'User-Agent': 'Casement', 'Accept-Encoding': 'gzip, br' }
   if (etag) headers['If-None-Match'] = etag
@@ -172,6 +201,7 @@ export async function fetchFeed(address: string, options: FetchOptions = {}): Pr
 
   let answered = false
   try {
+    const allow = options.allowAddress ?? publicAddressCheck()
     let url = new URL(address)
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
       // Node refuses any protocol but http: and https: here.
@@ -190,7 +220,7 @@ export async function fetchFeed(address: string, options: FetchOptions = {}): Pr
         if (status !== 200) break
         return {
           kind: 'ok',
-          body: await read(response, maxBytes),
+          body: await read(response, maxBytes, signal),
           contentType: reply['content-type'] ?? '',
           etag: reply.etag ?? null,
           lastModified: reply['last-modified'] ?? null,
