@@ -22,6 +22,14 @@ describe('toPlainText', () => {
     expect(toPlainText('&bogus; &constructor; &')).toBe('&bogus; &constructor; &')
   })
 
+  it('drops scripts and styles with their contents', () => {
+    expect(toPlainText('one<script type="x">if (a < b) go()</script>two')).toBe('one two')
+    expect(toPlainText('one<STYLE>p > a { color: red }</Style >two')).toBe('one two')
+    expect(toPlainText('<script>a()</script>mid<script>b()</script>')).toBe('mid')
+    expect(toPlainText('one<script>cut off in the mid')).toBe('one')
+    expect(toPlainText('&lt;style&gt; is a tag')).toBe('<style> is a tag')
+  })
+
   it('keeps a bare less-than sign', () => {
     expect(toPlainText('1 < 2 > 0')).toBe('1 < 2 > 0')
   })

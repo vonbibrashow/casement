@@ -25,6 +25,8 @@ function decodeEntity(entity: string, name: string): string {
 export function toPlainText(html: string): string {
   return (
     html
+      // Their contents are code, not words. One left open runs to the end, as in a browser.
+      .replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
       // Inline tags can sit inside a word; every other tag separates words.
       .replace(/<\/?(?:a|b|i|u|s|em|strong|code|span|sub|sup)\b[^>]*>/gi, '')
       // A tag starts with a letter, so "1 < 2" is left alone.
