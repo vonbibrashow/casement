@@ -53,6 +53,78 @@ const COMMON = new Set(
     'this to vs was way what when where which who why will with you your').split(' ')
 )
 
+const wordSet = (words: string): Set<string> => new Set(words.split(' '))
+
+const ASKING = wordSet('how what when where which who why')
+const HELPERS = wordSet('can could do does did is are am should will would has have')
+const SUBJECTS = wordSet('a an the i you we they he she it this that these those there my your our')
+const AFTER_ASKING = new Set([...HELPERS, ...SUBJECTS, ...wordSet('to long much many often far not')])
+// These rarely start anything but a question, whatever follows: "is remote work lonely".
+const LONG_QUESTION = wordSet('is are does did should could would')
+
+// "best" and "not" are common, but a question without them asks for something else.
+const FILLER = new Set([
+  ...COMMON,
+  ...wordSet('am did has have should would could if so me we im ive keep keeps people')
+])
+FILLER.delete('best')
+FILLER.delete('not')
+
+const NEVER_TOPIC = wordSet('a an the i it me my we you your')
+const NAMED_IN_CODE = new RegExp(
+  '^(?:(?:for|do) loop|(?:if|for|do|when) statement|(?:where|from|with|when|on) clause|' +
+    'get (?:method|request)|(?:this|is|as|in|if|for|do|from|with) (?:keyword|operator))s?$'
+)
+
+/** The word without its punctuation, and "can't" as "not": what is asked matters, not the form. */
+function bareWord(word: string): string {
+  const plain = word.toLowerCase().replace(/[?!.,:;]+$/, '')
+  if (/n['’]t$/.test(plain)) return 'not'
+  return plain.replace(/['’]s$/, '').replace(/['’]/g, '')
+}
+
+function isQuestion(bare: string[], words: string[]): boolean {
+  const [first, second = ''] = bare
+  if (ASKING.has(first)) return AFTER_ASKING.has(second) || /['’]s$/.test(words[0])
+  if (first === 'best') return /^ways?$/.test(second) && bare[2] === 'to'
+  if (HELPERS.has(first) && SUBJECTS.has(second)) return true
+  return LONG_QUESTION.has(first) && bare.length >= 5
+}
+
+/** The words of a question without its filler, or null for any other search. */
+function askedWords(query: string): { word: string; topic: boolean }[] | null {
+  if (/["“”]/.test(query)) return null
+  const words = query.trim().split(/\s+/)
+  const bare = words.map(bareWord)
+  if (!isQuestion(bare, words)) return null
+
+  const kept = words.flatMap((word, i) => {
+    const [before = '', here, after = ''] = [bare[i - 1], bare[i], bare[i + 1]]
+    if (!/[\p{L}\p{N}]/u.test(here)) return []
+    if (/^ways?$/.test(here) || (here === 'best' && /^ways?$/.test(after))) return []
+    // "to make bread" and "making people lonely", but not "gnu make".
+    if (/^mak(?:e|es|ing)$/.test(here) && (/^(?:to|i|you|we)$/.test(before) || /^(?:people|me|you)$/.test(after))) return []
+    if (!FILLER.has(here)) return [{ word: here === 'not' ? here : word.replace(/[?!.,:;]+$/, ''), topic: false }]
+    // "for loop", "use this in javascript" but not "use for a sore throat", "between a and an".
+    const used = /^us(?:e|ing)$/.test(before) && (!after || after === 'in') && !NEVER_TOPIC.has(here)
+    const compared =
+      (before === 'between' && after === 'and') || (before === 'and' && bare[i - 3] === 'between')
+    const comparedOnly = compared && (after === 'and' || !after || FILLER.has(after))
+    const topic = NAMED_IN_CODE.test(`${here} ${after}`) || used || comparedOnly
+    return topic ? [{ word: here, topic }] : []
+  })
+  // One word alone says too little: "how to make bread" is more than "bread".
+  return kept.length > 1 ? kept : null
+}
+
+/**
+ * What the sources are asked. Stack Exchange wants every word to be on the page, so the filler of
+ * a question would hide most answers. Other searches are left alone: in "bash if statement" or
+ * "for loop python" the same words are the point.
+ */
+export const wordsToSend = (query: string): string =>
+  askedWords(query)?.map(({ word }) => word).join(' ') ?? query.trim()
+
 // Chinese, Japanese and Thai are written without spaces between words.
 const SPACELESS_LETTER = '[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Thai}]'
 const SPACELESS = new RegExp(SPACELESS_LETTER, 'u')
@@ -82,8 +154,10 @@ function pairs(run: string): string[] {
 }
 
 export function mainWords(query: string): string[] {
-  const words = tokens(query).flatMap((word) => (SPACELESS.test(word) ? pairs(word) : [word]))
-  const telling = words.filter((word) => !COMMON.has(word))
+  const asked = askedWords(query)
+  const topics = new Set(asked?.flatMap(({ word, topic }) => (topic ? [word] : [])))
+  const words = tokens(wordsToSend(query)).flatMap((word) => (SPACELESS.test(word) ? pairs(word) : [word]))
+  const telling = words.filter((word) => topics.has(word) || !COMMON.has(word))
   const stems = (telling.length ? telling : words).map((word) =>
     word.length > 3 ? word.replace(/s$/, '') : word
   )

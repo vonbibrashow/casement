@@ -59,6 +59,18 @@ function setup(handler: Handler = usual) {
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
+describe('a question', () => {
+  it('is sent to both sources without its filler words, and once for the same words', async () => {
+    const { sources, requests } = setup()
+    await sources.search('How do I clean a cast iron pan', BOTH)
+    await sources.search('clean cast iron pan', BOTH)
+    const [hn, se, ...more] = requests()
+    expect(hn.searchParams.get('query')).toBe('clean cast iron pan')
+    expect(se.searchParams.get('q')).toBe('clean cast iron pan')
+    expect(more).toEqual([])
+  })
+})
+
 describe('Hacker News', () => {
   const first = async (over: object) => {
     const { sources } = setup(() => reply({ hits: [hit(over)] }))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { escapeHtml, mainWords, matchShare, toPlainText } from './text'
+import { escapeHtml, mainWords, matchShare, toPlainText, wordsToSend } from './text'
 
 describe('toPlainText', () => {
   it('drops tags, decodes entities and collapses space', () => {
@@ -33,7 +33,92 @@ describe('escapeHtml', () => {
   })
 })
 
+describe('wordsToSend', () => {
+  it.each([
+    ['how to keep cast iron from rusting', 'cast iron rusting'],
+    ['Why is my sourdough bread so dense?', 'sourdough bread dense'],
+    ["what's a good RSS reader", 'good RSS reader'],
+    ['best way to learn piano as an adult', 'learn piano adult'],
+    ['What is the best way to learn piano?', 'learn piano'],
+    ['is remote work making people lonely', 'remote work lonely'],
+    ['how to make sourdough starter', 'sourdough starter'],
+    ['how long to boil eggs', 'long boil eggs'],
+    ['why can’t I log in', 'not log'],
+    ['what can I use for a sore throat', 'use sore throat'],
+    ['what can I use as a substitute for buttermilk', 'use substitute buttermilk'],
+    ['what is the purpose of method overloading', 'purpose method overloading'],
+    ['how to send data with request in python', 'send data request python'],
+    ['what is the difference between a cat and a dog', 'difference between cat dog'],
+    ["why doesn't my wifi work", 'not wifi work']
+  ])('drops the filler words of a question: %s', (query, sent) => {
+    expect(wordsToSend(query)).toBe(sent)
+  })
+
+  it.each([
+    'bash if statement',
+    'for loop python',
+    'gnu make tutorial',
+    'javascript this keyword',
+    'substitute for buttermilk',
+    'do while loop java',
+    'where clause sql',
+    'when statement kotlin',
+    'can bus protocol',
+    'will smith movies',
+    'Who tour dates 2024',
+    'best way inn hotel',
+    'am besten brot backen',
+    'do que é feito o pão',
+    'best books on writing'
+  ])('leaves a search that is not worded as a question alone: %s', (query) => {
+    expect(wordsToSend(query)).toBe(query)
+  })
+
+  it.each([
+    ['what is the difference between get and post', 'difference between get post'],
+    ['what is the difference between a and an', 'difference between a an'],
+    ['what is the difference between which and that', 'difference between which that'],
+    ['how to send a get request in python', 'send get request python'],
+    ['how to do a for loop in python', 'for loop python'],
+    ['how to write an if statement in bash', 'write if statement bash'],
+    ['how do I use this in javascript', 'use this javascript'],
+    ['how to use where in sql', 'use where sql'],
+    ['how to write a makefile with gnu make', 'write makefile gnu make'],
+    ['why does make rebuild everything', 'make rebuild everything'],
+    ['how do I use this old phone', 'use old phone']
+  ])('keeps a common word that is the topic: %s', (query, sent) => {
+    expect(wordsToSend(query)).toBe(sent)
+  })
+
+  it('keeps "not" and "best", which change what is asked', () => {
+    expect(wordsToSend('why is my wifi not working')).toBe('wifi not working')
+    expect(wordsToSend('what is the best keyboard for programming')).toBe('best keyboard programming')
+  })
+
+  it('leaves a question alone if fewer than two words would be left', () => {
+    expect(wordsToSend('what is it')).toBe('what is it')
+    expect(wordsToSend('how to make bread')).toBe('how to make bread')
+    expect(wordsToSend('how to make bread ?')).toBe('how to make bread ?')
+  })
+
+  it('leaves a quoted phrase alone', () => {
+    expect(wordsToSend('who is "the who"')).toBe('who is "the who"')
+    expect(wordsToSend('what does “to be or not to be” mean')).toBe('what does “to be or not to be” mean')
+  })
+})
+
 describe('mainWords', () => {
+  it('judges a question by the words that are sent', () => {
+    expect(mainWords('how to keep cast iron from rusting')).toEqual(['cast', 'iron', 'rusting'])
+    expect(mainWords('why is my wifi not working')).toEqual(['wifi', 'working'])
+    expect(mainWords("why can't I log in")).toEqual(['log'])
+  })
+
+  it('judges a question by a common word that is its topic', () => {
+    expect(mainWords('what is the difference between get and post')).toEqual(['difference', 'between', 'get', 'post'])
+    expect(mainWords('how to use where in sql')).toEqual(['use', 'where', 'sql'])
+  })
+
   it('leaves out common words', () => {
     expect(mainWords('Best way to clean cast iron')).toEqual(['clean', 'cast', 'iron'])
   })

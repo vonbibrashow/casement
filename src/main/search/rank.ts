@@ -7,6 +7,7 @@ export const TUNING = {
   perSource: 20,
   rankOffset: 10,
   minMatch: 0.6,
+  titleShare: 0.5, // of the match; the title and snippet together make up the rest
   beforeAi: Date.UTC(2022, 10, 30), // ChatGPT's release
   old: 1.2,
   discussion: 1.1,
@@ -53,7 +54,9 @@ export function rank(
       const boosted = matchesSite(site, prefs.boosted)
       if (matchesSite(site, prefs.blocked)) return
       if (!boosted && matchesSite(site, aiSites)) return
-      const share = matchShare(words, `${source.title} ${source.snippet}`)
+      const inTitle = matchShare(words, source.title)
+      const inAll = matchShare(words, `${source.title} ${source.snippet}`)
+      const share = TUNING.titleShare * inTitle + (1 - TUNING.titleShare) * inAll
       if (share < TUNING.minMatch) return
 
       let score = share / (TUNING.rankOffset + index + 1)

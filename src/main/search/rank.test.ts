@@ -70,9 +70,15 @@ describe('rank', () => {
     expect(sites([[result('https://first.example/')], [talk]])[0]).toBe('talk.example')
   })
 
-  it('counts words in the snippet as well as the title', () => {
-    const inSnippet = result('https://a.example/', { title: 'Bread', snippet: 'My sourdough starter' })
-    expect(urls([[inSnippet]])).toHaveLength(1)
+  it('counts words in the snippet, but words in the title for more', () => {
+    const inSnippet = result('https://snippet.example/', { title: 'Sourdough', snippet: 'My starter' })
+    const inTitle = result('https://title.example/')
+    expect(sites([[inSnippet, inTitle]])).toEqual(['title.example', 'snippet.example'])
+  })
+
+  it('drops a result with every word in the snippet but none in the title', () => {
+    const passing = result('https://a.example/', { title: 'Bread', snippet: 'My sourdough starter' })
+    expect(urls([[passing]])).toEqual([])
   })
 
   it('keeps a result with three of five main words, but not with two', () => {

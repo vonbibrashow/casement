@@ -83,12 +83,15 @@ each results page also has a **Search Google instead** link. Each source can be
 switched off under Settings → Casement search.
 
 A source receives your search words and your network address. No cookies or
-account details are sent.
+account details are sent. Filler words are usually left out of a question, or of a
+search starting with "best way to": "how to keep cast iron from rusting" is sent as
+"cast iron rusting".
 
 **How results are ordered.** A result ranks higher the more of your search's
-main words are in its title and text, and the higher its source placed it.
-Stories and questions posted before ChatGPT's release (30 November 2022), and
-those with replies, get a small lift. Results with fewer than 60% of the main words are
+main words are in its title and text, and the higher its source placed it. A word
+in the title counts twice as much as one found only in the text. Stories and
+questions posted before ChatGPT's release (30 November 2022), and those with
+replies, get a small lift. Results that score under 60% on matching words are
 dropped. One page shows at most five results from one Stack Exchange site or
 from Hacker News's own posts, and two from any other site.
 

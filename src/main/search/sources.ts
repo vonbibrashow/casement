@@ -1,4 +1,4 @@
-import { toPlainText } from './text'
+import { toPlainText, wordsToSend } from './text'
 import type { SourceResult } from './types'
 
 export type FetchLike = (url: string, init: { signal: AbortSignal }) => Promise<Response>
@@ -142,7 +142,7 @@ export class Sources {
   ) {}
 
   async search(query: string, choice: SourceChoice): Promise<SourceOutcome> {
-    const words = query.trim()
+    const words = wordsToSend(query)
     if (!words) return { asked: 0, lists: [], notes: [] }
     const key = words.toLowerCase()
 
