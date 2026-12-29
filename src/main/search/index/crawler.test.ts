@@ -453,6 +453,9 @@ describe('the connection', () => {
 
   it('is lost when healthy sites do not answer; they are asked in turn with the list', async () => {
     addHealthy(30, addresses(20))
+    // The healthy ones are the first 30 of the 50, and each pick lands on another one.
+    let picks = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => ((picks++ % 30) + 0.5) / 50)
     run(5)
     await pass(SECOND)
     lost('dead')
@@ -462,7 +465,7 @@ describe('the connection', () => {
     expect(order(6)).toEqual([LIST, SITE, LIST, SITE, LIST, SITE, LIST, SITE, LIST])
     const asked = probes.filter(isHealthy)
     expect(asked).toHaveLength(4)
-    expect(new Set(asked.map(({ url }) => url)).size).toBeGreaterThan(1)
+    expect(new Set(asked.map(({ url }) => url)).size).toBe(4)
     expect(failures().every((count) => count === 0)).toBe(true)
     // Put off for a day like any other, with its posts kept.
     const { next_at } = rows().find(({ url }) => url === asked.at(-1)!.url)!
