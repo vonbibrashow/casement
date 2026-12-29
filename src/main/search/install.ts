@@ -16,7 +16,7 @@ export function registerSearchScheme(): void {
   ])
 }
 
-const PROXY_CHECK_MS = 60 * 60 * 1000
+const PROXY_CHECK_MS = 60 * 1000
 
 const indexFile = (): string => join(app.getPath('userData'), 'search-index.db')
 
@@ -40,6 +40,7 @@ export const searchIndex = new IndexClient({
 export function startIndex(): void {
   // Until the answer is known.
   let proxied = true
+  let told = ''
   const update = (): void => {
     const { searchEngine, indexPaused, indexSpeed } = getSettings()
     const pause = mayIndex({
@@ -48,6 +49,10 @@ export function startIndex(): void {
       onBattery: powerMonitor.isOnBatteryPower(),
       proxied
     })
+    // Most calls bring no change, and telling the index again would restart its next step.
+    const news = `${pause} ${indexSpeed}`
+    if (news === told) return
+    told = news
     searchIndex.configure(pause, indexSpeed)
   }
   const checkProxy = async (): Promise<void> => {

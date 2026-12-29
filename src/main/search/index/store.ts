@@ -42,6 +42,8 @@ const SNIPPET_LEAD = 100
 // No wait is longer than 30 days, unless the clock was wrong. The extra day allows for small
 // corrections of the clock.
 const LONGEST_WAIT_MS = 31 * 24 * 60 * 60 * 1000
+/** How long to wait while another Casement window writes to the same file. Searches never wait. */
+const BUSY_WAIT_MS = 1000
 const FEED_ROW = 'id, url, etag, last_modified AS lastModified, failures'
 
 // feeds.id is never reused, so a late save cannot land on another feed.
@@ -256,7 +258,7 @@ export class IndexStore {
     private readonly file: string,
     private readonly mostScored: number
   ) {
-    this.db = new DatabaseSync(file)
+    this.db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS })
     try {
       this.prepareFile()
     } catch (error) {
@@ -274,7 +276,8 @@ export class IndexStore {
   }
 
   private transaction(work: () => void): void {
-    this.db.exec('BEGIN')
+    // Told at once that it will write: SQLite does not wait for a transaction that has read first.
+    this.db.exec('BEGIN IMMEDIATE')
     try {
       work()
       this.db.exec('COMMIT')

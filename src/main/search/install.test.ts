@@ -212,15 +212,26 @@ describe('startIndex', () => {
     expect(forked).toHaveLength(0)
   })
 
-  it('looks at the proxy every hour', async () => {
+  it('looks at the proxy every minute', async () => {
     await start()
     await pass(0)
     fake.proxy = async () => 'PROXY 127.0.0.1:8080'
-    await pass(HOUR)
+    await pass(HOUR / 60)
     expect(client.status().pause).toBe('proxy')
     fake.proxy = async () => 'DIRECT'
-    await pass(HOUR)
+    await pass(HOUR / 60)
     expect(client.status().pause).toBeNull()
+  })
+
+  it('tells nobody anything while the proxy and the settings stay the same', async () => {
+    await start()
+    await pass(0)
+    const told = vi.fn()
+    client.onStatus(told)
+    await pass(HOUR)
+    change({ searchHackerNews: false })
+    expect(told).not.toHaveBeenCalled()
+    expect(forked[0].process.sent).toHaveLength(1)
   })
 
   it('follows the battery and the settings at once', async () => {

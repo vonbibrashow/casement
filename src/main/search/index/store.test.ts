@@ -1,7 +1,9 @@
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SourceResult } from '../types'
 import type { Post } from './feed'
@@ -626,6 +628,57 @@ describe('the file', () => {
     }
     store = IndexStore.open(file)
     expect(find('rust')).toEqual(['1'])
+  })
+
+  describe('that another Casement window is writing to', () => {
+    // In a thread of its own, as the store holds this one up while it waits.
+    const OTHER = `
+      const { parentPort, workerData } = require('node:worker_threads')
+      const { DatabaseSync } = require('node:sqlite')
+      const db = new DatabaseSync(workerData.file)
+      db.exec("BEGIN IMMEDIATE; INSERT INTO meta VALUES ('theirs', 'kept')")
+      parentPort.postMessage('writing')
+      setTimeout(() => { db.exec('COMMIT'); db.close() }, workerData.ms)
+    `
+    let ended: Promise<unknown>
+    async function writeElsewhere(ms: number): Promise<void> {
+      const worker = new Worker(OTHER, { eval: true, workerData: { file, ms } })
+      ended = once(worker, 'exit')
+      await once(worker, 'message')
+    }
+
+    it.each<[string, () => void]>([
+      ['a note', () => store.setMeta('ours', 'kept')],
+      ['the site list', () => store.setFeeds([FEED, 'https://b.example/feed'])],
+      ['a visit', () => store.save(feedId(FEED), [post('2', 'Rust')], VISIT)]
+    ])('waits to save %s', async (_, save) => {
+      add([post('1', 'Rust')])
+      await writeElsewhere(200)
+      save()
+      await ended
+      expect(store.getMeta('theirs')).toBe('kept')
+    })
+
+    it('still answers searches at once, and gives up a write after about a second', async () => {
+      add([post('1', 'Rust')])
+      await writeElsewhere(2000)
+      const start = performance.now()
+      expect(find('rust')).toEqual(['1'])
+      expect(performance.now() - start).toBeLessThan(500)
+      expect(() => store.setMeta('ours', 'lost')).toThrow(/locked/)
+      expect(performance.now() - start).toBeGreaterThan(900)
+      await ended
+    })
+
+    it('closes at once', async () => {
+      add([post('1', 'Rust')])
+      await writeElsewhere(1500)
+      const start = performance.now()
+      store.close()
+      expect(performance.now() - start).toBeLessThan(500)
+      await ended
+      store = IndexStore.open(file)
+    })
   })
 
   it('leaves alone what it cannot open', () => {
