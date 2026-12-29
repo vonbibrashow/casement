@@ -1,5 +1,7 @@
+import { isIP } from 'node:net'
 import sax from 'sax'
 import { escapeHtml, toPlainText } from '../text'
+import { publicAddressCheck } from './fetchFeed'
 
 export interface Post {
   url: string
@@ -12,8 +14,12 @@ const TEXT_LENGTH = 1500
 const TITLE_LENGTH = 300
 // HTML past this is not read: the text kept needs far less, and one field can be 5 MB.
 const HTML_LENGTH = 100_000
+const LINK_LENGTH = 2000
 const EACH_END = 10
 const DAY_MS = 24 * 60 * 60 * 1000
+const EARLIEST = Date.UTC(1990, 0, 1)
+// Names that lead to the reader's own computer or network, with the final dot a name may have.
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal)\.?$/
 const ROOTS = new Set(['rss', 'feed', 'rdf:rdf'])
 const BYTE_ORDER_MARKS: [string, number[]][] = [
   ['utf-8', [0xef, 0xbb, 0xbf]],
@@ -98,20 +104,46 @@ function entries(xml: string): Fields[] {
   return found
 }
 
-function webAddress(address: string, base: string): string | null {
+function webAddress(
+  address: string,
+  base: string,
+  isPublic: (ip: string) => boolean
+): string | null {
   if (!address) return null
+  let url: URL
   try {
-    const url = new URL(address, base)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+    url = new URL(address, base)
   } catch {
     return null
   }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (isIP(host) ? !isPublic(host) : LOCAL_NAME.test(host)) return null
+  return url.href.length <= LINK_LENGTH ? url.href : null
+}
+
+/** Null for a date that is missing, a placeholder such as the year 1, or still to come. */
+function readDate(text: string, now: number): number | null {
+  const date = Date.parse(text)
+  if (!(date >= EARLIEST && date <= now + DAY_MS)) return null
+  // Date.parse makes 2001 of "0001" and of "soon 1", so the year has to be in the text. It can be
+  // the one before or after, in the time zone of the text.
+  const numbers: string[] = text.match(/\d+/g) ?? []
+  const years = [date - DAY_MS, date + DAY_MS].map((time) => new Date(time).getUTCFullYear())
+  if (years.some((year) => numbers.includes(String(year)))) return date
+  // The first RSS rules had years of two digits: "02 Jan 06".
+  return /^(?:[a-z]+, *)?\d{1,2}[ -][a-z]{3}[ -]\d{2}(?!\d)/i.test(text) ? date : null
 }
 
 // By code points, so a cut never leaves half of an emoji behind.
 const cut = (text: string, length: number): string => Array.from(text).slice(0, length).join('')
 
-function post(fields: Fields, feedUrl: string, now: number): Post[] {
+function post(
+  fields: Fields,
+  feedUrl: string,
+  now: number,
+  isPublic: (ip: string) => boolean
+): Post[] {
   const raw = (name: string): string => fields.get(name)?.trim() ?? ''
   const plain = (name: string): string => {
     const html = raw(name)
@@ -121,20 +153,13 @@ function post(fields: Fields, feedUrl: string, now: number): Post[] {
   }
 
   const guid = /^https?:\/\//i.test(raw('guid')) ? raw('guid') : ''
-  const url = webAddress(raw('link') || guid, feedUrl)
+  const url = webAddress(raw('link') || guid, feedUrl, isPublic)
   const title = cut(plain('title'), TITLE_LENGTH)
   if (!url || !title) return []
   const text =
     plain('content:encoded') || plain('content') || plain('summary') || plain('description')
-  const date = Date.parse(raw('published') || raw('pubdate') || raw('dc:date') || raw('updated'))
-  return [
-    {
-      url,
-      title,
-      text: cut(text, TEXT_LENGTH),
-      date: date <= now + DAY_MS ? date : null
-    }
-  ]
+  const date = raw('published') || raw('pubdate') || raw('dc:date') || raw('updated')
+  return [{ url, title, text: cut(text, TEXT_LENGTH), date: readDate(date, now) }]
 }
 
 /** The posts in an RSS or Atom feed, in feed order. feedUrl is where the feed finally came from. */
@@ -144,7 +169,10 @@ export function readFeed(
   feedUrl: string,
   now: number
 ): Post[] {
-  return entries(decode(body, contentType)).flatMap((fields) => post(fields, feedUrl, now))
+  const isPublic = publicAddressCheck()
+  return entries(decode(body, contentType)).flatMap((fields) =>
+    post(fields, feedUrl, now, isPublic)
+  )
 }
 
 /** The newest and the oldest posts, each address once. */

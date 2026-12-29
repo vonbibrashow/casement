@@ -96,7 +96,7 @@ const NOT_PUBLIC = blockList(...NOT_PUBLIC_V4, ...NOT_PUBLIC_V4.map(throughNat64
 const WORLDWIDE_V6 = blockList('2000::/3', '64:ff9b::/96')
 
 /** Reads this computer's networks once, as that takes some milliseconds. */
-function publicAddressCheck(): (ip: string) => boolean {
+export function publicAddressCheck(): (ip: string) => boolean {
   // Devices at home usually have worldwide IPv6 addresses, so the ranges above miss them.
   const own = Object.values(os.networkInterfaces())
     .flatMap((list) => list ?? [])

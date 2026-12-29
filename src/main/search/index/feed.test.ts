@@ -4,6 +4,7 @@ import { choosePosts, readFeed, type Post } from './feed'
 const NOW = Date.UTC(2026, 0, 10)
 const FEED = 'https://a.example/feed.xml'
 const MAY = Date.UTC(2025, 4, 1, 12)
+const HOUR = 60 * 60 * 1000
 
 const read = (xml: string, contentType = 'application/xml'): Post[] =>
   readFeed(new TextEncoder().encode(xml), contentType, FEED, NOW)
@@ -172,6 +173,60 @@ describe('readFeed', () => {
     expect(read(item(LINK + date))[0].date).toBe(expected)
   })
 
+  // What feed programs write for "no date", and texts that Date.parse guesses a year for.
+  it.each([
+    'Mon, 01 Jan 0001 00:00:00 +0000',
+    'Mon, 01 Jan 0001 23:59:59 -0800',
+    '0001-01-01T00:00:00Z',
+    '0001-01-01T00:00:00',
+    '0001-01-01 00:00:00',
+    '0001-01-01',
+    'Wed, 30 Nov -0001 00:00:00 +0000',
+    '0000-00-00 00:00:00',
+    'Thu, 01 Jan 1970 00:00:00 +0000',
+    '1989-12-31T23:59:59Z',
+    '01 Jan 0099 00:00 GMT',
+    'soon 1',
+    'Post 7',
+    'version 2.5',
+    '5/1/25'
+  ])('takes %j for no date', (date) => {
+    expect(read(item(`${LINK}<pubDate>${date}</pubDate>`))[0].date).toBeNull()
+  })
+
+  it.each([
+    ['Thu, 01 May 2025 12:00:00 GMT', MAY],
+    ['Thu, 1 May 2025 12:00 +0000', MAY],
+    ['Thu, 01 May 2025 08:00:00 EDT', MAY],
+    ['1 May 2025 14:00:00 +0200', MAY],
+    ['2025-05-01T12:00:00Z', MAY],
+    ['2025-05-01T14:00:00.123456+02:00', MAY + 123],
+    ['2025-05-01T12:00:00+0000', MAY],
+    ['2025-05-01 12:00:00 UTC', MAY],
+    ['2025-05-01', MAY - 12 * HOUR],
+    ['2025-05', MAY - 12 * HOUR],
+    ['May 1, 2025 12:00 GMT', MAY],
+    ['Thu May 1 12:00:00 UTC 2025', MAY],
+    ['Thu May 01 2025 14:00:00 GMT+0200 (CEST)', MAY],
+    ['1990-01-01T00:00:00Z', Date.UTC(1990, 0, 1)],
+    // Another year in one time zone than in the other.
+    ['Wed, 31 Dec 2025 23:30:00 -0500', Date.UTC(2026, 0, 1, 4, 30)],
+    ['2025-01-01T01:00:00+14:00', Date.UTC(2024, 11, 31, 11)],
+    // Two digits for the year, as the first RSS rules had it.
+    ['Mon, 02 Jan 06 15:04:05 GMT', Date.UTC(2006, 0, 2, 15, 4, 5)],
+    ['02 Jan 06 15:04 +0000', Date.UTC(2006, 0, 2, 15, 4)],
+    ['Monday, 02-Jan-06 15:04:05 GMT', Date.UTC(2006, 0, 2, 15, 4, 5)],
+    ['Fri, 01 Jan 99 12:00:00 GMT', Date.UTC(1999, 0, 1, 12)]
+  ])('reads the date %j', (date, expected) => {
+    expect(read(item(`${LINK}<pubDate>${date}</pubDate>`))[0].date).toBe(expected)
+  })
+
+  it('takes a date without a time zone for one of this computer', () => {
+    for (const date of ['1 Jan 2025', '2025-01-01T00:00:00', '12/31/2024 23:00']) {
+      expect(read(item(`${LINK}<pubDate>${date}</pubDate>`))[0].date).toBe(Date.parse(date))
+    }
+  })
+
   it('resolves a relative link against the feed', () => {
     expect(read(item('<link> /posts/1 </link>'))[0].url).toBe('https://a.example/posts/1')
     expect(read(atom('<link href="/posts/1"/>'))[0].url).toBe('https://a.example/posts/1')
@@ -184,9 +239,33 @@ describe('readFeed', () => {
     '<title>No link</title>',
     '<guid isPermaLink="false">https://a.example/1</guid>',
     '<guid>tag:a.example,2025:1</guid>',
-    '<guid>/posts/1</guid>'
+    '<guid>/posts/1</guid>',
+    '<link>http://localhost:4000/posts/1</link>',
+    '<link>http://LOCALHOST./posts/1</link>',
+    '<link>https://blog.localhost/1</link>',
+    '<link>http://nas.local/1</link>',
+    '<link>http://wiki.internal/1</link>',
+    '<link>//localhost/1</link>',
+    '<guid>http://localhost:1313/1</guid>',
+    '<link>http://127.0.0.1:8080/1</link>',
+    '<link>http://2130706433/1</link>',
+    '<link>http://192.168.1.1/1</link>',
+    '<link>http://[::1]/1</link>',
+    '<link>http://[fe80::1]/1</link>',
+    '<link>http://[::ffff:10.0.0.1]/1</link>'
   ])('drops a post with %s', (inner) => {
     expect(read(item(inner))).toEqual([])
+  })
+
+  it.each(['https://localhost.example/1', 'https://mylocal/1', 'https://internal.example/1', 'http://93.184.215.14/1', 'http://[2606:4700::1111]/1'])(
+    'keeps the link %s',
+    (link) => expect(read(item(`<link>${link}</link>`))[0].url).toBe(link)
+  )
+
+  it('drops a link of more than 2,000 characters', () => {
+    const link = 'https://a.example/'.padEnd(2000, 'a')
+    expect(read(item(`<link>${link}</link>`))[0].url).toBe(link)
+    expect(read(item(`<link>${link}a</link>`))).toEqual([])
   })
 
   it('takes an http guid when there is no link', () => {
