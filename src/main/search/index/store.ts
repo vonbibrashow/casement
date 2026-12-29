@@ -27,6 +27,11 @@ export interface FeedVisit {
 // Raise this with every change to the tables: an index of another version is built anew.
 const VERSION = 1
 const CANDIDATES = 60
+/**
+ * Posts scored in one search, times the words searched for, as the time grows with both. Only very
+ * common words need more: they are in hundreds of thousands of posts.
+ */
+const MOST_SCORED = 100_000
 const RESULTS = 20
 const PER_SITE = 2
 const WORDS_SEARCHED = 6
@@ -127,11 +132,21 @@ function choose(from: number, size: number): number {
 
 const quote = (word: string): string => `"${word.replaceAll('"', '""')}"`
 
+interface Search {
+  sql: string
+  values: string[]
+}
+
 /**
  * The SQL that finds posts with enough of the words, each with a score, the lowest being the best,
- * and whether any of the words is in its title. Null when there are no words to look for.
+ * and whether any of the words is in its title. Only posts with an id below `before` are looked at.
+ * `count` is the number of words searched for, `enough` the FTS5 search for the same posts, and
+ * `titles` finds those with enough of the words in the title. Null when there are no words to look for.
  */
-export function wordSearch(words: string[]): { sql: string; values: string[] } | null {
+export function wordSearch(
+  words: string[],
+  before = Number.MAX_SAFE_INTEGER
+): (Search & { count: number; enough: string; titles: Search }) | null {
   const longest = words
     .filter((word) => !SPACELESS.test(word))
     .sort((a, b) => b.length - a.length)
@@ -144,13 +159,26 @@ export function wordSearch(words: string[]): { sql: string; values: string[] } |
   // Rounded first: a product a hair above a whole number would ask for one word too many.
   const needed = Math.ceil(Number((TUNING.minMatch * terms.length).toFixed(6)))
   const inTitle = `{title} : ${atLeast(1, terms)}`
-  const isIn = 'IN (SELECT rowid FROM words WHERE words MATCH ?)'
+  const isIn = `IN (SELECT rowid FROM words WHERE words MATCH ? AND rowid < ${before})`
+  // Word by word, as an FTS5 search for enough of six words takes several times as long.
+  // Materialized, or SQLite can merge the two steps, and bm25 does not work in a grouped search.
+  const each = 'SELECT rowid AS post, bm25(words) AS score FROM words WHERE words MATCH ?'
+  const titles = {
+    sql: `WITH each AS MATERIALIZED (${terms.map(() => each).join(' UNION ALL ')})
+      SELECT post, sum(score) AS score, 1 AS titled FROM each
+      GROUP BY post HAVING count(*) >= ${needed}`,
+    values: terms.map((term) => `{title} : ${term}`)
+  }
   if (terms.length <= FEW_WORDS) {
     const every = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
+    const enough = every.join(' OR ')
     return {
       sql: `SELECT rowid AS post, bm25(words, 4, 1) AS score, rowid ${isIn} AS titled
-        FROM words WHERE words MATCH ?`,
-      values: [inTitle, every.join(' OR ')]
+        FROM words WHERE words MATCH ? AND rowid < ${before}`,
+      values: [inTitle, enough],
+      count: terms.length,
+      enough,
+      titles
     }
   }
   // The same scores for more words. A post counts once for each combination it holds, but bm25 is
@@ -161,17 +189,16 @@ export function wordSearch(words: string[]): { sql: string; values: string[] } |
     search: atLeast(needed + i + 1, terms),
     combinations: choose(needed + i - 1, needed - 2)
   }))
+  const enough = atLeast(needed, terms)
   const times = ['1', ...more.map((step) => `${step.combinations} * (rowid ${isIn})`)].join(' + ')
   return {
     // The plus sign keeps SQLite from looking up the posts one by one, which takes minutes.
     sql: `SELECT rowid AS post, bm25(words, 4, 1) * (${times}) AS score, rowid ${isIn} AS titled
-      FROM words WHERE words MATCH ? AND +rowid ${isIn}`,
-    values: [
-      ...more.map((step) => step.search),
-      inTitle,
-      atLeast(1, terms),
-      atLeast(needed, terms)
-    ]
+      FROM words WHERE words MATCH ? AND rowid < ${before} AND +rowid ${isIn}`,
+    values: [...more.map((step) => step.search), inTitle, atLeast(1, terms), enough],
+    count: terms.length,
+    enough,
+    titles
   }
 }
 
@@ -215,17 +242,20 @@ export class IndexStore {
   private readonly db: DatabaseSync
 
   /** Replaces a damaged file or one of another version. Any other trouble throws. */
-  static open(file: string): IndexStore {
+  static open(file: string, mostScored = MOST_SCORED): IndexStore {
     try {
-      return new IndexStore(file)
+      return new IndexStore(file, mostScored)
     } catch (error) {
       if (!isDamaged(error) && !(error instanceof OtherVersion)) throw error
       deleteIndex(file)
-      return new IndexStore(file)
+      return new IndexStore(file, mostScored)
     }
   }
 
-  private constructor(private readonly file: string) {
+  private constructor(
+    private readonly file: string,
+    private readonly mostScored: number
+  ) {
     this.db = new DatabaseSync(file)
     try {
       this.prepareFile()
@@ -366,25 +396,36 @@ export class IndexStore {
     }
   }
 
+  /** The posts a word search scores best, best first. */
+  private best({ sql, values }: Search): Post[] {
+    // Titles get places of their own, or texts that repeat a word would take them all.
+    // The posts are read last: they are half of the file.
+    const rows = this.db
+      .prepare(
+        `WITH found AS MATERIALIZED (${sql})
+         SELECT url, title, text, date FROM (
+           SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
+           UNION
+           SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
+         ) JOIN posts ON posts.id = post ORDER BY score`
+      )
+      .all(...values)
+    return unpacked<Post>(rows)
+  }
+
   /** The best 20 posts, at most two from one site, those with the words in the title first. */
   search(query: string): SourceResult[] {
     const words = mainWords(query)
     const found = wordSearch(words)
     if (!found) return []
-    // Titles get places of their own, or texts that repeat a word would take them all.
-    // The posts are read last: their texts are most of the file.
-    const candidates = unpacked<Post>(
-      this.db
-        .prepare(
-          `WITH found AS MATERIALIZED (${found.sql})
-           SELECT url, title, text, date FROM (
-             SELECT * FROM (SELECT * FROM found ORDER BY score LIMIT ${CANDIDATES})
-             UNION
-             SELECT * FROM (SELECT * FROM found WHERE titled ORDER BY score LIMIT ${CANDIDATES})
-           ) JOIN posts ON posts.id = post ORDER BY score`
-        )
-        .all(...found.values)
-    )
+    // When too many posts match, the first ones have to do, in the order they were stored, and those
+    // with enough of the words in the title, which are the best matches there are.
+    const tooMany = this.db
+      .prepare('SELECT rowid AS post FROM words WHERE words MATCH ? ORDER BY rowid LIMIT 1 OFFSET ?')
+      .get(found.enough, Math.floor(this.mostScored / found.count))
+    const candidates = tooMany
+      ? [found.titles, wordSearch(words, Number(tooMany.post))!].flatMap((some) => this.best(some))
+      : this.best(found)
 
     // The sort is stable, so equal matches stay in SQLite's order.
     const ranked = candidates

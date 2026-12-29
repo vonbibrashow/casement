@@ -364,6 +364,42 @@ describe('search', () => {
     expect(found.slice(10).every((path) => path.startsWith('text'))).toBe(true)
   })
 
+  describe('that more posts match than are scored', () => {
+    const on = (n: number, title: string, text = ''): Post => ({ ...post('', title, text), url: `https://${n}.example/${n}` })
+
+    beforeEach(() => {
+      store.close()
+      // Six posts for one word, three for two, one for five.
+      store = IndexStore.open(file, 6)
+    })
+
+    it('leaves out only later posts without enough of the words in the title', () => {
+      add([on(1, 'Week', 'one time'), on(2, 'Time', 'one'), on(3, 'Week', 'one time')])
+      expect(find('one time')).toEqual(['2', '1', '3'])
+      add([on(4, 'Week', 'one time'), on(5, 'Time', 'one'), on(6, 'One time')], 'https://b.example/feed')
+      expect(find('one time')).toEqual(['6', '2', '1', '3'])
+    })
+
+    it('does the same for one word', () => {
+      add([1, 2, 3, 4, 5, 6, 7].map((n) => on(n, 'Week', 'time')))
+      add([on(8, 'Time')], 'https://b.example/feed')
+      expect(find('time')).toEqual(['8', '1', '2', '3', '4', '5', '6'])
+    })
+
+    it('counts the posts with enough of the words, not those with any', () => {
+      add([1, 2, 3, 4, 5].map((n) => on(n, 'Week', 'time')))
+      add([on(6, 'Week', 'one time')], 'https://b.example/feed')
+      expect(find('one time')).toEqual(['6'])
+    })
+
+    it('does the same for many words', () => {
+      const words = 'walnut table varnish birch chair'
+      add([1, 2, 3].map((n) => on(n, 'Week', words)))
+      add([on(4, words), on(5, 'Walnut table varnish'), on(6, 'Walnut table', words)], 'https://b.example/feed')
+      expect(find(words)).toEqual(['4', '5', '1'])
+    })
+  })
+
   it('shows one page once, however its address is written', () => {
     const at = (url: string): Post => ({ ...post('', 'Rust'), url })
     add([at('https://a.example/x?utm_source=rss'), at('https://b.example/y')])
@@ -509,6 +545,10 @@ describe('the word search', () => {
     expect(expected.length).toBeGreaterThan(100)
     expect(expected.length).toBeLessThan(1500)
     expect(ordered(sql, values)).toEqual(expected)
+
+    const first = wordSearch(searched, 700)!
+    const before = expected.filter((line) => parseInt(line) < 700)
+    expect(ordered(first.sql, first.values)).toEqual(before)
   })
 })
 
