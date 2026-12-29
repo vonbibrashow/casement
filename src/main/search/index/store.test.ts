@@ -345,11 +345,16 @@ describe('search', () => {
     expect(find('rust')).toEqual(['title', 'text'])
   })
 
-  it('finds a word that is only in the text, and so does the ranking', () => {
-    add([post('1', 'My week', 'I tried rust'), post('2', 'My month', 'I tried bread')])
-    expect(find('rust')).toEqual(['1'])
-    const ranked = rank('rust', [store.search('rust')], { boosted: [], blocked: [] }, new Set())
-    expect(paths(ranked)).toEqual(['1'])
+  it('needs one of the words in the title, as the ranking does', () => {
+    add([
+      post('none', 'My week', 'I tried rust on a server'),
+      post('one', 'My server', 'I tried rust'),
+      post('few', 'My server', 'I tried bread')
+    ])
+    expect(find('rust')).toEqual([])
+    expect(find('rust server')).toEqual(['one'])
+    const ranked = rank('rust server', [store.search('rust server')], { boosted: [], blocked: [] }, new Set())
+    expect(paths(ranked)).toEqual(['one'])
   })
 
   it('does not let texts that repeat a word crowd out titles', () => {
@@ -360,45 +365,55 @@ describe('search', () => {
     for (const feed of ['text1', 'text2', 'text3']) many(feed, 'My week', 'rust '.repeat(50), 20)
     many('text4', 'My week', 'rust '.repeat(50), 10)
     many('titled', 'Learning Rust the slow way', 'plain words '.repeat(100), 10)
-    const found = find('rust')
-    expect(found).toHaveLength(20)
-    expect(found.slice(0, 10)).toEqual(Array(10).fill('titled'))
-    expect(found.slice(10).every((path) => path.startsWith('text'))).toBe(true)
+    expect(find('rust')).toEqual(Array(10).fill('titled'))
   })
 
-  describe('that more posts match than are scored', () => {
+  describe('with a word in the title of too many posts to score', () => {
     const on = (n: number, title: string, text = ''): Post => ({ ...post('', title, text), url: `https://${n}.example/${n}` })
 
     beforeEach(() => {
       store.close()
-      // Six posts for one word, three for two, one for five.
-      store = IndexStore.open(file, 6)
+      store = IndexStore.open(file, 5)
     })
 
-    it('leaves out only later posts without enough of the words in the title', () => {
-      add([on(1, 'Week', 'one time'), on(2, 'Time', 'one'), on(3, 'Week', 'one time')])
-      expect(find('one time')).toEqual(['2', '1', '3'])
-      add([on(4, 'Week', 'one time'), on(5, 'Time', 'one'), on(6, 'One time')], 'https://b.example/feed')
-      expect(find('one time')).toEqual(['6', '2', '1', '3'])
+    it('still finds those with enough of the words, the most in the title first', () => {
+      add([1, 2, 3, 4].map((n) => on(n, 'Time', n === 4 ? 'one' : 'none')))
+      const most = [on(5, 'One time'), on(6, 'One more time'), on(7, 'Week', 'one more time')]
+      add(most, 'https://b.example/feed')
+      expect(find('one more time')).toEqual(['6', '5', '4'])
     })
 
-    it('does the same for one word', () => {
-      add([1, 2, 3, 4, 5, 6, 7].map((n) => on(n, 'Week', 'time')))
-      add([on(8, 'Time')], 'https://b.example/feed')
-      expect(find('time')).toEqual(['8', '1', '2', '3', '4', '5', '6'])
+    it('leaves them unscored', () => {
+      const posts = [on(1, 'Time for a long title'), on(2, 'Time'), on(3, 'Time'), on(4, 'Time'), on(5, 'Time')]
+      add(posts)
+      expect(find('time').at(-1)).toBe('1')
+      add([on(6, 'Time')], 'https://b.example/feed')
+      expect(find('time')).toEqual(['1', '2', '3', '4', '5', '6'])
     })
 
-    it('counts the posts with enough of the words, not those with any', () => {
-      add([1, 2, 3, 4, 5].map((n) => on(n, 'Week', 'time')))
-      add([on(6, 'Week', 'one time')], 'https://b.example/feed')
-      expect(find('one time')).toEqual(['6'])
+    /** 600 of them, from 30 sites. */
+    function addMany(): void {
+      const urls = Array.from({ length: 30 }, (_, i) => `https://${i}.example/feed`)
+      store.setFeeds(urls)
+      urls.forEach((url, i) => {
+        const posts = Array.from({ length: 20 }, (_, n) => on(100 * i + n, 'Time', 'one'))
+        store.save(feedId(url), posts, VISIT)
+      })
+    }
+
+    it('misses none with more of the words in the title', () => {
+      addMany()
+      const id = feedId('https://29.example/feed')
+      store.save(id, [on(9999, 'One time')], VISIT)
+      expect(find('one time')[0]).toBe('9999')
     })
 
-    it('does the same for many words', () => {
-      const words = 'walnut table varnish birch chair'
-      add([1, 2, 3].map((n) => on(n, 'Week', words)))
-      add([on(4, words), on(5, 'Walnut table varnish'), on(6, 'Walnut table', words)], 'https://b.example/feed')
-      expect(find(words)).toEqual(['4', '5', '1'])
+    it('takes them from all over the index', () => {
+      addMany()
+      // As stored: the first half of the sites, then the other half.
+      const early = find('time').filter((path) => Number(path) < 1500).length
+      expect(early).toBeGreaterThanOrEqual(5)
+      expect(early).toBeLessThanOrEqual(15)
     })
   })
 
@@ -421,6 +436,11 @@ describe('search', () => {
     expect(find('"rust" near*')).toEqual(['1'])
     // These hold nothing the index keeps, and must not match every post.
     for (const query of ['#', '++', '# ++', '😀']) expect(find(query), query).toEqual([])
+  })
+
+  it('leaves the judging of signs to the ranking', () => {
+    add([post('1', '1 + 1 is 2'), post('2', '1 is 1')])
+    expect(find('1 + 1')).toEqual(['1'])
   })
 
   it('finds nothing for no words or only words written without spaces', () => {
@@ -531,26 +551,24 @@ describe('the word search', () => {
     [4, 3],
     [5, 3],
     [6, 4]
-  ])('of %i words gives the posts and order of every combination of %i', (count, needed) => {
+  ])('of %i words gives the posts and order of every combination of %i, with one of them in the title', (count, needed) => {
     const searched = WORDS.slice(0, count)
     const terms = searched.map((word) =>
       word === 'class' || word === 'pie' ? `("${word}" OR "${word}s")` : `"${word}"`
     )
     const every = combinations(terms, needed).map((some) => `(${some.join(' AND ')})`)
-    const expected = ordered(
-      'SELECT rowid AS post, bm25(words, 4, 1) AS score FROM words WHERE words MATCH ?',
-      [every.join(' OR ')]
-    )
+    const expected = (inTitle: string): string[] =>
+      ordered(
+        `SELECT rowid AS post, bm25(words, 4, 1) AS score FROM words WHERE words MATCH ?
+          AND +rowid IN (SELECT rowid FROM words WHERE words MATCH ?)`,
+        [every.join(' OR '), `{title} : (${inTitle})`]
+      )
 
     const { sql, values } = wordSearch(searched)!
-
-    expect(expected.length).toBeGreaterThan(100)
-    expect(expected.length).toBeLessThan(1500)
-    expect(ordered(sql, values)).toEqual(expected)
-
-    const first = wordSearch(searched, 700)!
-    const before = expected.filter((line) => parseInt(line) < 700)
-    expect(ordered(first.sql, first.values)).toEqual(before)
+    const all = expected(terms.join(' OR '))
+    expect(all.length).toBeGreaterThan(100)
+    expect(all.length).toBeLessThan(1500)
+    expect(ordered(sql, values)).toEqual(all)
   })
 })
 

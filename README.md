@@ -93,8 +93,8 @@ main words are in its title and text, and the higher its source placed it. A
 word in the title counts twice as much as one found only in the text. Anything
 posted before ChatGPT's release (30 November 2022), stories and questions with
 replies, and posts from the index get a small lift. Results that score under 60%
-on matching words are dropped; a post from the index stays if its title and text
-together hold 60% of them. One page shows at most five results from one Stack
+on matching words are dropped. A post from the index stays if its title and text
+together hold 60% of the main words and its title at least one of them. One page shows at most five results from one Stack
 Exchange site or from Hacker News's own posts, and two from any other site.
 
 Sites on the [HUGE AI Blocklist](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist)

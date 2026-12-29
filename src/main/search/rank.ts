@@ -49,12 +49,10 @@ export function matchOf(words: string[], { title, snippet, fullText = snippet }:
 /** Whether a result has enough of the main words to be shown at all. */
 export function passes(words: string[], result: Texts): boolean {
   // A snippet can leave out why the source gave this result, so its title has to fit as well.
-  // A full text hides nothing.
-  const share =
-    result.fullText === undefined
-      ? matchOf(words, result)
-      : matchShare(words, `${result.title} ${result.fullText}`)
-  return share >= TUNING.minMatch
+  if (result.fullText === undefined) return matchOf(words, result) >= TUNING.minMatch
+  // A full text hides nothing, but it also mentions much that the post is not about.
+  const share = matchShare(words, `${result.title} ${result.fullText}`)
+  return share >= TUNING.minMatch && matchShare(words, result.title) > 0
 }
 
 export function rank(
