@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Status: waiting for the owner's approval, including the eight choices below. Nothing here is built yet.
+Status: approved by the owner on 2026-12-29, with the eight choices below, and built. The 30-search trial ran on 3,925 feeds rather than 5,000.
 
 **Goal:** Casement search also finds posts from about 47,500 personal sites, using an index that is built and searched on the user's computer.
 
