@@ -1,7 +1,6 @@
 // Generates build/icon.png — the single source electron-builder converts into
 // .ico / .icns / png sets. Drawn from scratch (no image deps) so the icon is
-// reproducible from source: a dark app tile holding four panes, two lit in
-// the colours of the Fanlight logo.
+// reproducible from source: a dark app tile holding the Fanlight logo.
 
 import { deflateSync } from 'node:zlib'
 import { writeFileSync, mkdirSync } from 'node:fs'
@@ -51,19 +50,35 @@ function rect(x0, y0, x1, y1, r, top, bottom) {
 // App tile
 rect(96, 96, 928, 928, 184, '#272b36', '#12131a')
 
-// Four panes; the first reads as the active panel, the last as a lit window.
-const pad = 110
-const gap = 30
-const x0 = 96 + pad
-const x1 = 928 - pad
-const size = (x1 - x0 - gap) / 2
-const cells = [
-  [x0, x0, '#7d97ff', '#5f7df0'],
-  [x0 + size + gap, x0, '#424a5e', '#363c4d'],
-  [x0, x0 + size + gap, '#424a5e', '#363c4d'],
-  [x0 + size + gap, x0 + size + gap, '#ffd588', '#f7b84f']
-]
-for (const [cx, cy, top, bottom] of cells) rect(cx, cy, cx + size, cy + size, 44, top, bottom)
+/** Paint a shape given as a test for "inside", antialiased with 4x4 samples a pixel. */
+function shape(x0, y0, x1, y1, color, inside) {
+  const rgb = hex(color)
+  for (let y = Math.floor(y0); y < y1; y++) {
+    for (let x = Math.floor(x0); x < x1; x++) {
+      let hits = 0
+      for (let i = 0; i < 16; i++) if (inside(x + ((i % 4) + 0.5) / 4, y + ((i >> 2) + 0.5) / 4)) hits++
+      if (!hits) continue
+      const i = (y * S + x) * 4
+      for (let c = 0; c < 3; c++) px[i + c] = lerp(px[i + c], rgb[c], hits / 16)
+    }
+  }
+}
+
+// The Fanlight logo of src/shared/fanlightLogo.ts (68 x 44 units), centred on the tile.
+const U = 8.8
+const left = (S - 68 * U) / 2
+const top = (S - 44 * U) / 2
+const cx = left + 34 * U
+const cy = top + 34 * U
+shape(left, top, left + 68 * U, cy, '#6d8cff', (x, y) => {
+  const dx = Math.abs(x - cx) / U
+  const dy = (cy - y) / U
+  const r = Math.hypot(dx, dy)
+  // Two units of space on each side of the bars: one upright, two at 45 degrees.
+  return dy > 0 && r > 15.5 && r < 34 && dx > 2 && Math.abs(dx - dy) / Math.SQRT2 > 2
+})
+shape(left, top, left + 68 * U, cy, '#ffc86b', (x, y) => y < cy && Math.hypot(x - cx, y - cy) < 11.5 * U)
+rect(left, top + 38 * U, left + 68 * U, top + 44 * U, 3 * U, '#e2e8f0', '#e2e8f0')
 
 // --- PNG encoding ------------------------------------------------------------
 const crcTable = Array.from({ length: 256 }, (_, n) => {

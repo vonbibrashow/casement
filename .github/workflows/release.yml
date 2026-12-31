@@ -52,7 +52,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: casement-windows
+          name: fanlight-windows
           path: release/*.exe
           if-no-files-found: error
 # macos:

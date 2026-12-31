@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { LicenseManifest, UpdateStatus } from '@shared/types'
 import { useWorkspace } from '../store/workspaceStore'
 import { panelIds } from '../layout/tree'
+import { FanlightLogo } from './FanlightLogo'
 
 /**
  * About + open-source attribution. Chromium ships under BSD-3-Clause and the
@@ -59,15 +60,10 @@ function ModalInner(): JSX.Element {
         <div className="flex items-start justify-between border-b border-surface-border px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-sunken">
-              <div className="grid grid-cols-2 gap-[3px]">
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-accent" />
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-surface-border" />
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-surface-border" />
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-[#ffc86b]" />
-              </div>
+              <FanlightLogo width={28} />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">Casement</h2>
+              <h2 className="text-sm font-semibold text-slate-100">Fanlight</h2>
               <p className="text-xs text-slate-500">
                 Version {version || '—'}
                 {manifest?.runtime.electron && ` · Electron ${manifest.runtime.electron}`}

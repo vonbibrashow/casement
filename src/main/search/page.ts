@@ -131,16 +131,7 @@ function body({ query, results, answers, notes, code, notice, indexLine }: PageM
   return [undo, empty, elsewhere, ...noted, built].join('\n')
 }
 
-const GET_CASEMENT = 'https://github.com/vonbibrashow/casement/releases/latest'
-
-// Casement's icon in small: scripts/make-icon.mjs draws the large one.
-const CASEMENT_ICON = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-<rect width="20" height="20" rx="4.5" fill="#272b36"/>
-<rect x="3.5" y="3.5" width="6" height="6" rx="1" fill="#6d8cff"/>
-<rect x="10.5" y="3.5" width="6" height="6" rx="1" fill="#424a5e"/>
-<rect x="3.5" y="10.5" width="6" height="6" rx="1" fill="#424a5e"/>
-<rect x="10.5" y="10.5" width="6" height="6" rx="1" fill="#ffc86b"/>
-</svg>`
+const GET_BROWSER = 'https://github.com/vonbibrashow/casement/releases/latest'
 
 function searchForm(query: string): string {
   // The homepage shows a large logo above the form instead.
@@ -159,7 +150,7 @@ function homepage(model: PageModel): string {
 ${searchForm('')}
 ${body(model)}
 </div>
-<p class="get">${CASEMENT_ICON}<a href="${GET_CASEMENT}">Get the Casement browser</a></p>
+<p class="get">${fanlightLogo(24)}<a href="${GET_BROWSER}">Get the Fanlight browser</a></p>
 </main>`
 }
 

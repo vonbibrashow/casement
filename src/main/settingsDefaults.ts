@@ -1,5 +1,5 @@
 import { siteName, stackExchangeName } from '@shared/host'
-import { DEFAULT_URL, INDEX_SPEEDS, MAX_STACK_EXCHANGE_SITES, type AppSettings } from '@shared/types'
+import { DEFAULT_URL, INDEX_SPEEDS, MAX_STACK_EXCHANGE_SITES, SEARCH_HOME, type AppSettings } from '@shared/types'
 
 // What the settings are before the user changes any, and which values are allowed.
 
@@ -49,7 +49,7 @@ export function initialSettings(
   if (raw === null) {
     if (!profileInUse) {
       defaults.searchEngine = 'casement'
-      defaults.newTabUrl = 'casement://search/'
+      defaults.newTabUrl = SEARCH_HOME
     }
     return { settings: defaults, save: true }
   }

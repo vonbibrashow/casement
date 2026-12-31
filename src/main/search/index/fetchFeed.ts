@@ -195,7 +195,7 @@ function retryAfterMs(value: string | undefined): number | null {
 export async function fetchFeed(address: string, options: FetchOptions = {}): Promise<FetchResult> {
   const { etag, lastModified, maxBytes = MAX_BYTES, timeLimitMs = TIME_LIMIT_MS } = options
   const signal = AbortSignal.timeout(timeLimitMs)
-  const headers: OutgoingHttpHeaders = { 'User-Agent': 'Casement', 'Accept-Encoding': 'gzip, br' }
+  const headers: OutgoingHttpHeaders = { 'User-Agent': 'Fanlight', 'Accept-Encoding': 'gzip, br' }
   if (etag) headers['If-None-Match'] = etag
   if (lastModified) headers['If-Modified-Since'] = lastModified
 

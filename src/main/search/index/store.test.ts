@@ -648,7 +648,7 @@ describe('the file', () => {
     expect(find('rust')).toEqual(['1'])
   })
 
-  describe('that another Casement window is writing to', () => {
+  describe('that another Fanlight window is writing to', () => {
     // In a thread of its own, as the store holds this one up while it waits.
     const OTHER = `
       const { parentPort, workerData } = require('node:worker_threads')

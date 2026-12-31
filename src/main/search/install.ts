@@ -86,7 +86,7 @@ function createHandler(): SearchHandler {
   // Without "persist:" it lives in memory only, and it shares nothing with the panels.
   const outside = session.fromPartition('casement-search')
   const fetch: FetchLike = (url, init) =>
-    outside.fetch(url, { ...init, credentials: 'omit', headers: { 'user-agent': 'Casement' } })
+    outside.fetch(url, { ...init, credentials: 'omit', headers: { 'user-agent': 'Fanlight' } })
 
   return createSearchHandler({
     sources: new Sources(fetch),

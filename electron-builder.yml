@@ -1,5 +1,5 @@
 appId: com.casement.browser
-productName: Casement
+productName: Fanlight
 copyright: Copyright © 2026
 
 directories:
@@ -40,7 +40,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Casement
+  shortcutName: Fanlight
 
 portable:
   artifactName: ${productName}-${version}-${arch}-portable.${ext}
@@ -70,7 +70,7 @@ linux:
   synopsis: A Chromium workspace where panels, not tabs, are first-class
   desktop:
     entry:
-      Name: Casement
+      Name: Fanlight
       Categories: Network;WebBrowser;
 
 # Updates are served from GitHub Releases — free for a public repo, and the

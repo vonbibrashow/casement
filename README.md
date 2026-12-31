@@ -1,4 +1,4 @@
-# Casement
+# Fanlight
 
 A Chromium-based **workspace browser** where the primary object is **panels, not tabs**.
 A single window holds many fully independent browser panels side by side — built for
@@ -8,11 +8,11 @@ Feels like VS Code / Obsidian / Figma, not like Chrome.
 
 ## Install (Windows)
 
-Grab the latest `Casement-<version>-x64-setup.exe` from the releases page, or
+Grab the latest `Fanlight-<version>-x64-setup.exe` from the releases page, or
 the `-portable.exe` if you'd rather not install anything.
 
 **Windows will warn you on first run.** The build isn't code-signed yet — a
-signing certificate costs a few hundred dollars a year and Casement is free, so
+signing certificate costs a few hundred dollars a year and Fanlight is free, so
 that's deferred until it's earning its keep. SmartScreen shows *"Windows
 protected your PC"*; click **More info → Run anyway**.
 
@@ -69,12 +69,14 @@ linked from here.
 
 ### Fanlight search
 
-Fanlight is the search engine built into Casement, at `casement://search/`. New installs start
-with it. If you already used Casement, your search engine stays as it was.
+Fanlight has a search engine of its own, at `casement://search/`. (The browser was
+called Casement until version 0.4.0, and this address and its data folder keep that
+name.) New installs start with it. If you already had the browser, your search engine
+stays as it was.
 
 To turn it on or off, choose **Search engine** in Settings: *Fanlight
 (human-first)* or another engine. New tabs have their own setting, **New tab
-page**: `casement://search/` opens its homepage.
+page**: press **Use Fanlight** there, or enter `casement://search/`.
 
 It asks two outside sources: Hacker News (`hn.algolia.com`) and Stack Exchange
 (`api.stackexchange.com`, on Stack Overflow, Super User and Seasoned Advice
@@ -99,7 +101,7 @@ Exchange site or from Hacker News's own posts, and two from any other site.
 
 Sites on the [HUGE AI Blocklist](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist)
 by laylavish (CC0) are hidden. A copy comes with the app, and a newer one is
-fetched from GitHub about once a week, when you search. Casement does not judge
+fetched from GitHub about once a week, when you search. Fanlight does not judge
 whether a page was written by AI; a site that is not on the list can still appear.
 
 **Boost** on a result ranks its site higher and keeps it from being hidden by the
@@ -111,16 +113,16 @@ network address. A new search uses one for each site, so about 100 searches with
 the three default sites. After that the page says the limit is used up, and
 Hacker News still works.
 
-**The index of personal sites.** Casement builds an index of its own, on your
+**The index of personal sites.** Fanlight builds an index of its own, on your
 computer, from the public feeds of about 47,500 personal sites on Kagi's
 [Small Web list](https://github.com/kagisearch/smallweb). It holds up to 20 posts
 from each feed, the 10 newest and the 10 oldest: the title, link, date and first
-1,500 characters. It is kept in `search-index.db` in Casement's data folder. Words
+1,500 characters. It is kept in `search-index.db` in Fanlight's data folder. Words
 in Chinese, Japanese or Thai are not looked up in it.
 
-- **It builds itself while Casement is open,** as long as Fanlight is your search
+- **It builds itself while Fanlight is open,** as long as Fanlight is also your search
   engine. A first pass takes about 95 days at 500 sites a day, 24 days at 2,000 (the
-  default) and 10 days at 5,000. A day's visits need Casement open for about two
+  default) and 10 days at 5,000. A day's visits need Fanlight open for about two
   hours at 2,000 and five at 5,000. You choose the speed under Settings → Fanlight
   search, which also shows how far it is. Each site is visited again after about a
   month, or about three months at 500 a day.
@@ -131,7 +133,7 @@ in Chinese, Japanese or Thai are not looked up in it.
 - **What others see.** Your searches of the index never leave your computer; Hacker
   News and Stack Exchange still get the words, unless you switch them off. The
   sites on the list, and GitHub, where the list is kept, see an ordinary request for
-  a public file, with your network address and the name "Casement". It holds no
+  a public file, with your network address and the name "Fanlight". It holds no
   cookies and no search words. On later visits it repeats the version mark the
   site gave last time, so that an unchanged feed is not sent again.
 - **Pause** stops the visits, and the index can still be searched. **Delete index**
@@ -164,7 +166,7 @@ Settings → Security & privacy.
   dropped. Subdomains match, and the top-level page is never blocked, only its
   subresources.
 - **Sites are asked about, one at a time** — when a page wants the camera,
-  microphone, location or notifications, Casement asks you, naming the site and
+  microphone, location or notifications, Fanlight asks you, naming the site and
   what it would get. Answer once and it's remembered for that site (per site
   *and* per permission); remembered decisions are listed in Settings and can be
   taken back individually. Each permission can also be set to always allow or
@@ -358,7 +360,7 @@ artifacts when they're absent.
 
 ## Updates
 
-Casement bundles Chromium, which receives security fixes constantly, so an
+Fanlight bundles Chromium, which receives security fixes constantly, so an
 update path is a safety requirement rather than a convenience. Updates are
 served from **GitHub Releases** — free for a public repo, no server to run.
 

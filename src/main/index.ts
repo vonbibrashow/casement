@@ -1,3 +1,5 @@
+// First, so that nothing below can read the data folder's path before it is set.
+import './dataFolder'
 import { app, BrowserWindow, Menu, shell, webContents } from 'electron'
 import { join } from 'node:path'
 import { WorkspaceManager } from './workspace/WorkspaceManager'
@@ -25,7 +27,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#141519',
-    title: 'Casement',
+    title: 'Fanlight',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
@@ -58,7 +60,7 @@ function createWindow(): void {
 app.whenReady().then(() => {
   // Must run before any session or saved state is touched.
   const migratedFrom = migrateUserData()
-  if (migratedFrom) console.log(`[casement] migrated profile from "${migratedFrom}"`)
+  if (migratedFrom) console.log(`[fanlight] migrated profile from "${migratedFrom}"`)
   // Before a window can save a workspace: having none is what marks a new install.
   getSettings()
   createWindow()

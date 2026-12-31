@@ -1,8 +1,8 @@
 {
   "name": "casement",
-  "productName": "Casement",
-  "version": "0.3.0",
-  "description": "Casement — a Chromium workspace where panels, not tabs, are first-class.",
+  "productName": "Fanlight",
+  "version": "0.4.0",
+  "description": "Fanlight — a Chromium workspace where panels, not tabs, are first-class.",
   "main": "./out/main/index.js",
   "author": "vonbibrashow",
   "license": "UNLICENSED",

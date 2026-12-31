@@ -228,7 +228,7 @@ describe('renderPage', () => {
   })
 
   const DOWNLOAD =
-    '<a href="https://github.com/vonbibrashow/casement/releases/latest">Get the Casement browser</a>'
+    '<a href="https://github.com/vonbibrashow/casement/releases/latest">Get the Fanlight browser</a>'
   const HOME_LINK = '<a href="casement://search/" aria-label="Fanlight home"><svg'
 
   it('shows the name, the search box, any message and the browser link on the homepage, in that order', () => {

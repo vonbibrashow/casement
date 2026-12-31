@@ -39,7 +39,7 @@ const SNIPPET_LEAD = 100
 // No wait is longer than 30 days, unless the clock was wrong. The extra day allows for small
 // corrections of the clock.
 const LONGEST_WAIT_MS = 31 * 24 * 60 * 60 * 1000
-/** How long to wait while another Casement window writes to the same file. Searches never wait. */
+/** How long to wait while another Fanlight window writes to the same file. Searches never wait. */
 const BUSY_WAIT_MS = 1000
 const FEED_ROW = 'id, url, etag, last_modified AS lastModified, failures'
 

@@ -110,6 +110,8 @@ export interface TabUpdate {
 }
 
 export const DEFAULT_URL = 'https://www.google.com'
+/** Fanlight's homepage. Saved in people's settings and tabs, so the scheme keeps the browser's first name. */
+export const SEARCH_HOME = 'casement://search/'
 
 // --- settings ----------------------------------------------------------------
 
@@ -156,7 +158,7 @@ export type WorkspaceSwitcher = 'rail' | 'toolbar'
  */
 export type PermissionPolicy = 'ask' | 'allow' | 'block'
 
-/** The permission kinds Casement will prompt about. */
+/** The permission kinds Fanlight will prompt about. */
 export type GatedPermission = 'camera-mic' | 'location' | 'notifications'
 
 /** A pending request awaiting the user's answer. */

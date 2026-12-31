@@ -39,7 +39,7 @@ it('offers Resume whenever the state says to press it', () => {
 
 it('gives the reason when it is not running', () => {
   expect(indexState(status({ pause: 'battery' }))).toMatch(/^Paused on battery\./)
-  expect(indexState(status({ pause: 'failed' }))).toMatch(/Restart Casement/)
+  expect(indexState(status({ pause: 'failed' }))).toMatch(/Restart Fanlight/)
   expect(indexState(status({ pause: 'deleting' }))).toBe('Deleting the index.')
   // A reason comes first, with or without a list.
   expect(indexState(status({ pause: 'paused', feeds: 0 }))).toMatch(/^Paused\./)

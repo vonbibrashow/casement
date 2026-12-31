@@ -1,4 +1,5 @@
 import type { LayoutNode, PanelState, TabState, WorkspaceDoc } from '@shared/types'
+import { SEARCH_HOME } from '@shared/types'
 import { buildBalanced, newPanelId, newTabId } from './layout/tree'
 
 /** A panel in a template: an ordered set of tab URLs (first is active). */
@@ -32,7 +33,7 @@ export const TEMPLATES: WorkspaceTemplate[] = [
     name: 'Research',
     icon: '🔬',
     panels: [
-      { urls: ['https://www.google.com'] },
+      { urls: [SEARCH_HOME] },
       { urls: ['https://scholar.google.com'] },
       { urls: ['https://en.wikipedia.org'] },
       { urls: ['https://www.notion.so'] }

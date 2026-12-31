@@ -32,7 +32,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(fake.folder, { recursive: true, force: true }))
 
-it('keeps Casement for a new install once it has a workspace', async () => {
+it('keeps Fanlight for a new install once it has a workspace', async () => {
   expect((await start()).getSettings().searchEngine).toBe('casement')
   writeFileSync(inProfile('workspace.json'), '{}')
   const later = await start()

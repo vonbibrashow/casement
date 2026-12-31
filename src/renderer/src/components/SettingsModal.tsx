@@ -3,6 +3,7 @@ import { stackExchangeName } from '@shared/host'
 import {
   INDEX_SPEEDS,
   MAX_STACK_EXCHANGE_SITES,
+  SEARCH_HOME,
   type AppSettings,
   type GatedPermission,
   type IndexSpeed,
@@ -80,12 +81,24 @@ function ModalInner(): JSX.Element {
           <div className="min-h-0 flex-1 overflow-y-auto">
             <Section title="Browsing">
               <Row label="New tab page" hint="Opened when a new tab or panel is created.">
-                <input
-                  defaultValue={settings.newTabUrl}
-                  onBlur={(e) => void update({ newTabUrl: e.target.value.trim() })}
-                  spellCheck={false}
-                  className="w-56 rounded-md bg-surface-sunken px-2 py-1 text-[11px] text-slate-200 outline-none ring-accent/50 focus:ring-1"
-                />
+                <div className="flex w-56 flex-col items-end gap-1.5">
+                  <input
+                    // Starts afresh when the button below changes the address.
+                    key={settings.newTabUrl}
+                    defaultValue={settings.newTabUrl}
+                    onBlur={(e) => void update({ newTabUrl: e.target.value.trim() })}
+                    spellCheck={false}
+                    className="w-full rounded-md bg-surface-sunken px-2 py-1 text-[11px] text-slate-200 outline-none ring-accent/50 focus:ring-1"
+                  />
+                  {settings.newTabUrl !== SEARCH_HOME && (
+                    <button
+                      onClick={() => void update({ newTabUrl: SEARCH_HOME })}
+                      className="rounded-md bg-surface-raised px-2.5 py-1 text-[11px] text-slate-200 hover:bg-surface-border"
+                    >
+                      Use Fanlight
+                    </button>
+                  )}
+                </div>
               </Row>
               <Row label="Search engine" hint="Used when what you type isn't a URL.">
                 <select
@@ -192,7 +205,7 @@ function ModalInner(): JSX.Element {
               <p className="pb-1 pt-1 text-[11px] leading-relaxed text-slate-500">
                 Access to USB, serial and HID devices is always refused, and pages cannot navigate to local files or
                 launch other applications. These are browser-level protections — they are not antivirus, and the
-                strongest defence remains keeping Casement updated.
+                strongest defence remains keeping Fanlight updated.
               </p>
             </Section>
 
@@ -443,7 +456,7 @@ function DeleteIndex(): JSX.Element {
       )}
       {!asking && deletion === 'failed' && (
         <p role="alert" className="mt-1 w-56 text-[11px] text-amber-300/80">
-          The index could not be deleted. It stays paused. Restart Casement and try again.
+          The index could not be deleted. It stays paused. Restart Fanlight and try again.
         </p>
       )}
     </Row>

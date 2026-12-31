@@ -9,14 +9,14 @@ const REASONS: Record<IndexPause, string> = {
   battery: 'Paused on battery. It goes on when the computer is plugged in.',
   proxy: 'Off while Windows uses a proxy.',
   'not-chosen': 'Off because Fanlight is not your search engine. You can choose it above, under Browsing.',
-  failed: 'Stopped after repeated problems. Restart Casement to try again.',
+  failed: 'Stopped after repeated problems. Restart Fanlight to try again.',
   'daily-limit': 'Done for today. It goes on tomorrow.',
   'index-full': 'Stopped: the index has reached its limit of 1 GB. You can still search it.',
   'drive-full': 'Stopped: the drive has under 2 GB free.',
   deleting: 'Deleting the index.',
   offline: 'Waiting for the internet connection.',
   'up-to-date': 'Up to date. Each site is visited again after about a month.',
-  'no-list': 'Could not get the list of sites. Casement will try again later.'
+  'no-list': 'Could not get the list of sites. Fanlight will try again later.'
 }
 
 const number = (value: number): string => value.toLocaleString('en-US')

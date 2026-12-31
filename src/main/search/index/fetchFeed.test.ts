@@ -345,7 +345,7 @@ describe('a reply that does not say how long it is', () => {
 })
 
 describe('a request', () => {
-  it('names Casement and carries no cookie, also after a reply that set one', async () => {
+  it('names Fanlight and carries no cookie, also after a reply that set one', async () => {
     const { url, requests } = await serve((request, response) => {
       response.setHeader('set-cookie', 'id=1; Path=/')
       if (request.url === '/') response.writeHead(302, { location: '/feed' })
@@ -355,7 +355,7 @@ describe('a request', () => {
     await get(url)
     expect(requests).toHaveLength(4)
     for (const { headers } of requests) {
-      expect(headers['user-agent']).toBe('Casement')
+      expect(headers['user-agent']).toBe('Fanlight')
       expect(headers).not.toHaveProperty('cookie')
     }
   })
