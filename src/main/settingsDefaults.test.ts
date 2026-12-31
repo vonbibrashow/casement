@@ -17,7 +17,7 @@ const NEW_FIELDS = {
 const read = (saved: unknown): AppSettings => initialSettings(JSON.stringify(saved), true).settings
 
 describe('initialSettings', () => {
-  it('gives a new install Casement search, and saves that', () => {
+  it('gives a new install Fanlight, and saves that', () => {
     const { settings, save } = initialSettings(null, false)
     expect(settings).toMatchObject({ ...CASEMENT, ...NEW_FIELDS })
     expect(save).toBe(true)

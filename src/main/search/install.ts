@@ -25,7 +25,7 @@ export const searchIndex = new IndexClient({
   spawn: () => {
     // Its output is ignored, so that no search or address can end up in a log.
     const started = utilityProcess.fork(join(__dirname, 'indexer.js'), [indexFile()], {
-      serviceName: 'Casement search index',
+      serviceName: 'Fanlight search index',
       stdio: 'ignore'
     })
     // Without a listener, a fatal error in there would be thrown in here. 'exit' follows it.

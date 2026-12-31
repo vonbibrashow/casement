@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
 import { useWorkspace } from '../store/workspaceStore'
+import { FanlightLogo } from './FanlightLogo'
 
 /**
  * The panel's tabs, rendered inline inside the panel's single chrome row
@@ -38,6 +39,8 @@ export function TabStrip({ panelId }: { panelId: string }): JSX.Element | null {
                 <span className="shrink-0 text-[10px] leading-none" aria-label="sleeping">
                   💤
                 </span>
+              ) : tab.url.startsWith('casement://search') && !tab.isLoading ? (
+                <FanlightLogo width={14} />
               ) : (
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tab.isLoading ? 'bg-accent animate-pulse' : 'bg-slate-500'}`} />
               )}

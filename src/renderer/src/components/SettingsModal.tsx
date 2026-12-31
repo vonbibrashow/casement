@@ -15,6 +15,7 @@ import {
 } from '@shared/types'
 import { useWorkspace } from '../store/workspaceStore'
 import { panelIds } from '../layout/tree'
+import { FanlightLogo } from './FanlightLogo'
 import { indexCounts, indexState, offersResume } from './indexText'
 
 /** Consolidated preferences. Privacy, plugins and licences keep their own
@@ -92,7 +93,7 @@ function ModalInner(): JSX.Element {
                   onChange={(e) => void update({ searchEngine: e.target.value as SearchEngine })}
                   className="w-56 rounded-md bg-surface-sunken px-2 py-1 text-[11px] text-slate-200 outline-none ring-accent/50 focus:ring-1"
                 >
-                  <option value="casement">Casement (human-first)</option>
+                  <option value="casement">Fanlight (human-first)</option>
                   <option value="google">Google</option>
                   <option value="duckduckgo">DuckDuckGo</option>
                   <option value="bing">Bing</option>
@@ -130,7 +131,7 @@ function ModalInner(): JSX.Element {
               </Row>
             </Section>
 
-            <Section title="Casement search">
+            <Section title="Fanlight search" icon={<FanlightLogo width={22} />}>
               <Row label="Hacker News" hint="Sends your search words and network address to hn.algolia.com.">
                 <Toggle
                   label="Hacker News"
@@ -156,7 +157,7 @@ function ModalInner(): JSX.Element {
               <Row label="Boosted sites" hint="Shown higher, and never hidden by the AI blocklist.">
                 <Sites list="boostedSites" label="Boosted sites" sites={settings.boostedSites} />
               </Row>
-              <Row label="Blocked sites" hint="Never shown in Casement search.">
+              <Row label="Blocked sites" hint="Never shown in Fanlight.">
                 <Sites list="blockedSites" label="Blocked sites" sites={settings.blockedSites} />
               </Row>
               <p className="pb-1 pt-1 text-[11px] leading-relaxed text-slate-500">
@@ -498,10 +499,21 @@ function AddStackExchangeSite({ sites }: { sites: string[] }): JSX.Element {
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }): JSX.Element {
+function Section({
+  title,
+  icon,
+  children
+}: {
+  title: string
+  icon?: React.ReactNode
+  children: React.ReactNode
+}): JSX.Element {
   return (
     <div className="border-b border-surface-border last:border-b-0">
-      <div className="px-4 pt-3 text-[10px] uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="flex items-center gap-2 px-4 pt-3 text-[10px] uppercase tracking-wide text-slate-500">
+        {icon}
+        {title}
+      </div>
       <div className="px-4 py-2">{children}</div>
     </div>
   )

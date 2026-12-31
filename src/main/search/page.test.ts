@@ -166,7 +166,7 @@ describe('renderPage', () => {
     const html = page({ results: [], answers: 'not asked' })
 
     inOrder(html, [
-      '<p>No sources are switched on. Turn one on in Settings, under Casement search.</p>',
+      '<p>No sources are switched on. Turn one on in Settings, under Fanlight search.</p>',
       'Search Google instead'
     ])
     expect(html).not.toContain('No results')
@@ -227,9 +227,32 @@ describe('renderPage', () => {
     expect(html).not.toContain('autofocus')
   })
 
+  const DOWNLOAD =
+    '<a href="https://github.com/vonbibrashow/casement/releases/latest">Get the Casement browser</a>'
+  const HOME_LINK = '<a href="casement://search/" aria-label="Fanlight home"><svg'
+
+  it('shows the name, the search box, any message and the browser link on the homepage, in that order', () => {
+    const html = page({ query: '', results: [], notes: ['A note.'] })
+    inOrder(html, ['</svg>Fanlight</h1>', 'name="q"', '<p>A note.</p>', DOWNLOAD])
+    expect(html).not.toContain(HOME_LINK)
+  })
+
+  it('leads from a results page to the homepage, without the browser link', () => {
+    const html = page()
+    inOrder(html, [HOME_LINK, 'name="q"', 'Why bread rises'])
+    expect(html).not.toContain(DOWNLOAD)
+    expect(html).not.toContain('<h1>')
+  })
+
+  it('loads no image, which its own rules would block', () => {
+    for (const html of [page(), page({ query: '', results: [] })]) {
+      expect(html).not.toMatch(/<img|<image|url\(/)
+    }
+  })
+
   it('titles the page after the search', () => {
-    expect(page({ query: 'a<b' })).toContain('<title>a&lt;b - Casement search</title>')
-    expect(page({ query: '', results: [] })).toContain('<title>Casement search</title>')
+    expect(page({ query: 'a<b' })).toContain('<title>a&lt;b - Fanlight</title>')
+    expect(page({ query: '', results: [] })).toContain('<title>Fanlight</title>')
     expect(page()).toContain('<html lang="en">')
   })
 

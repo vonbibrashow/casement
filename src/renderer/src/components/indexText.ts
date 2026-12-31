@@ -8,7 +8,7 @@ const REASONS: Record<IndexPause, string> = {
   paused: 'Paused. Press Resume to go on.',
   battery: 'Paused on battery. It goes on when the computer is plugged in.',
   proxy: 'Off while Windows uses a proxy.',
-  'not-chosen': 'Off because Casement is not your search engine. You can choose it above, under Browsing.',
+  'not-chosen': 'Off because Fanlight is not your search engine. You can choose it above, under Browsing.',
   failed: 'Stopped after repeated problems. Restart Casement to try again.',
   'daily-limit': 'Done for today. It goes on tomorrow.',
   'index-full': 'Stopped: the index has reached its limit of 1 GB. You can still search it.',

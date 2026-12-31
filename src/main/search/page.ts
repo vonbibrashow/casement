@@ -1,3 +1,4 @@
+import { fanlightLogo } from '@shared/fanlightLogo'
 import { escapeHtml } from './text'
 import type { RankedResult } from './types'
 
@@ -36,7 +37,9 @@ input, button { font: inherit; color: inherit; background: #1b1d23;
   border: 1px solid #2e323d; border-radius: 6px; padding: 6px 12px; }
 button { cursor: pointer; }
 a:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid #6d8cff; outline-offset: 2px; }
-.search { display: flex; gap: 8px; }
+.search { display: flex; align-items: center; gap: 8px; }
+.search a, .get svg { flex: none; }
+.search a, h1 svg { display: block; }
 .search input { flex: 1; min-width: 0; }
 article, .notice { background: #1b1d23; border: 1px solid #2e323d; border-radius: 8px;
   padding: 8px 12px; margin: 8px 0; }
@@ -48,6 +51,16 @@ h2 { font-size: 17px; margin: 0; }
 .actions { display: flex; gap: 6px; margin-left: auto; }
 .actions button { font-size: 13px; min-height: 28px; padding: 2px 10px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.home { display: flex; flex-direction: column; min-height: calc(100vh - 32px); }
+.home .middle { flex: 1; display: flex; flex-direction: column; justify-content: center;
+  gap: 16px; width: 100%; max-width: 560px; margin: 0 auto; }
+.home h1 { display: flex; flex-direction: column; align-items: center; gap: 12px;
+  font-size: 36px; font-weight: 600; line-height: 1; margin: 0; }
+.home .quiet { text-align: center; }
+.home .search input { padding: 10px 14px; }
+.home .search button { padding: 10px 16px; }
+.get { display: flex; justify-content: center; align-items: center; gap: 8px;
+  border-top: 1px solid #2e323d; margin-top: 16px; padding-top: 12px; }
 `
 
 function button(action: string, label: string, name: string): string {
@@ -87,7 +100,7 @@ ${actions}
 /** What can truthfully be said when there is nothing to show. */
 function emptyText(query: string, answers: PageModel['answers']): string {
   if (answers === 'not asked') {
-    return 'No sources are switched on. Turn one on in Settings, under Casement search.'
+    return 'No sources are switched on. Turn one on in Settings, under Fanlight search.'
   }
   return `No results for "${escapeHtml(query)}"${answers === 'some' ? ' from the sources that answered' : ''}.`
 }
@@ -118,9 +131,41 @@ function body({ query, results, answers, notes, code, notice, indexLine }: PageM
   return [undo, empty, elsewhere, ...noted, built].join('\n')
 }
 
+const GET_CASEMENT = 'https://github.com/vonbibrashow/casement/releases/latest'
+
+// Casement's icon in small: scripts/make-icon.mjs draws the large one.
+const CASEMENT_ICON = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+<rect width="20" height="20" rx="4.5" fill="#272b36"/>
+<rect x="3.5" y="3.5" width="6" height="6" rx="1" fill="#6d8cff"/>
+<rect x="10.5" y="3.5" width="6" height="6" rx="1" fill="#424a5e"/>
+<rect x="3.5" y="10.5" width="6" height="6" rx="1" fill="#424a5e"/>
+<rect x="10.5" y="10.5" width="6" height="6" rx="1" fill="#ffc86b"/>
+</svg>`
+
+function searchForm(query: string): string {
+  // The homepage shows a large logo above the form instead.
+  const home = query && `<a href="casement://search/" aria-label="Fanlight home">${fanlightLogo(40)}</a>\n`
+  return `<form method="get" action="casement://search/" class="search" role="search">
+${home}<input type="search" name="q" value="${escapeHtml(query)}" aria-label="Search the web"${query ? '' : ' autofocus'}>
+<button>Search</button>
+</form>`
+}
+
+function homepage(model: PageModel): string {
+  return `<main class="home">
+<div class="middle">
+<h1>${fanlightLogo(136)}Fanlight</h1>
+<p class="quiet">Search the web people wrote</p>
+${searchForm('')}
+${body(model)}
+</div>
+<p class="get">${CASEMENT_ICON}<a href="${GET_CASEMENT}">Get the Casement browser</a></p>
+</main>`
+}
+
 export function renderPage(model: PageModel): string {
   const { query } = model
-  const title = query ? `${escapeHtml(query)} - Casement search` : 'Casement search'
+  const title = query ? `${escapeHtml(query)} - Fanlight` : 'Fanlight'
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -130,13 +175,7 @@ export function renderPage(model: PageModel): string {
 <style>${STYLE}</style>
 </head>
 <body>
-<main>
-<form method="get" action="casement://search/" class="search" role="search">
-<input type="search" name="q" value="${escapeHtml(query)}" aria-label="Search the web"${query ? '' : ' autofocus'}>
-<button>Search</button>
-</form>
-${body(model)}
-</main>
+${query ? `<main>\n${searchForm(query)}\n${body(model)}\n</main>` : homepage(model)}
 </body>
 </html>
 `

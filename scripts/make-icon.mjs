@@ -1,6 +1,7 @@
 // Generates build/icon.png — the single source electron-builder converts into
 // .ico / .icns / png sets. Drawn from scratch (no image deps) so the icon is
-// reproducible from source: a dark app tile holding four panes, one active.
+// reproducible from source: a dark app tile holding four panes, two lit in
+// the colours of the Fanlight logo.
 
 import { deflateSync } from 'node:zlib'
 import { writeFileSync, mkdirSync } from 'node:fs'
@@ -16,9 +17,7 @@ function sdRoundRect(x, y, x0, y0, x1, y1, r) {
   const cy = Math.max(y0 + r, Math.min(y, y1 - r))
   const dx = x - cx
   const dy = y - cy
-  const d = Math.hypot(dx, dy) - r
-  const inside = x > x0 && x < x1 && y > y0 && y < y1
-  return inside && dx === 0 && dy === 0 ? -r : inside ? Math.min(d, 0) : Math.max(d, 0)
+  return Math.hypot(dx, dy) - r
 }
 
 const lerp = (a, b, t) => a + (b - a) * t
@@ -52,17 +51,17 @@ function rect(x0, y0, x1, y1, r, top, bottom) {
 // App tile
 rect(96, 96, 928, 928, 184, '#272b36', '#12131a')
 
-// Four panes; the first reads as the active panel.
+// Four panes; the first reads as the active panel, the last as a lit window.
 const pad = 110
 const gap = 30
 const x0 = 96 + pad
 const x1 = 928 - pad
 const size = (x1 - x0 - gap) / 2
 const cells = [
-  [x0, x0, '#7d97ff', '#5a6fe0'],
-  [x0 + size + gap, x0, '#333846', '#2a2e3a'],
-  [x0, x0 + size + gap, '#333846', '#2a2e3a'],
-  [x0 + size + gap, x0 + size + gap, '#333846', '#2a2e3a']
+  [x0, x0, '#7d97ff', '#5f7df0'],
+  [x0 + size + gap, x0, '#424a5e', '#363c4d'],
+  [x0, x0 + size + gap, '#424a5e', '#363c4d'],
+  [x0 + size + gap, x0 + size + gap, '#ffd588', '#f7b84f']
 ]
 for (const [cx, cy, top, bottom] of cells) rect(cx, cy, cx + size, cy + size, 44, top, bottom)
 

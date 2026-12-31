@@ -59,7 +59,7 @@ Persistence is versioned (v1 → v2 → v3) with automatic migration on load.
 ### Settings
 
 `Ctrl ,` or **Settings…** in the palette. New tab page, search engine
-(Casement / Google / DuckDuckGo / Bing), history recording and retention, and the
+(Fanlight / Google / DuckDuckGo / Bing), history recording and retention, and the
 performance tuning that used to be hardcoded — how long a background tab idles
 before sleeping, and how many tabs stay loaded at once. The workspace switcher can live in the left rail or be folded into the top bar, and the rail auto-hides too. Both the panel chrome
 and the workspace bar can auto-hide, collapsing to a thin strip you hover to
@@ -67,21 +67,21 @@ bring back — and right-clicking any bar (collapsed or not) offers "Keep this b
 restart. Forget-on-exit, plugins and licences keep their own screens and are
 linked from here.
 
-### Casement search
+### Fanlight search
 
-A results page built into Casement, at `casement://search/`. New installs start
+Fanlight is the search engine built into Casement, at `casement://search/`. New installs start
 with it. If you already used Casement, your search engine stays as it was.
 
-To turn it on or off, choose **Search engine** in Settings: *Casement
+To turn it on or off, choose **Search engine** in Settings: *Fanlight
 (human-first)* or another engine. New tabs have their own setting, **New tab
-page**: `casement://search/` opens Casement search.
+page**: `casement://search/` opens its homepage.
 
 It asks two outside sources: Hacker News (`hn.algolia.com`) and Stack Exchange
 (`api.stackexchange.com`, on Stack Overflow, Super User and Seasoned Advice
 unless you pick others, up to five sites). It also searches its own index of
 personal sites, described below. This is not a search of the whole web;
 each results page also has a **Search Google instead** link. Each outside source
-can be switched off under Settings → Casement search.
+can be switched off under Settings → Fanlight search.
 
 An outside source receives your search words and your network address. No
 cookies or account details are sent. Filler words are usually left out of a
@@ -118,10 +118,10 @@ from each feed, the 10 newest and the 10 oldest: the title, link, date and first
 1,500 characters. It is kept in `search-index.db` in Casement's data folder. Words
 in Chinese, Japanese or Thai are not looked up in it.
 
-- **It builds itself while Casement is open,** as long as Casement is your search
+- **It builds itself while Casement is open,** as long as Fanlight is your search
   engine. A first pass takes about 95 days at 500 sites a day, 24 days at 2,000 (the
   default) and 10 days at 5,000. A day's visits need Casement open for about two
-  hours at 2,000 and five at 5,000. You choose the speed under Settings → Casement
+  hours at 2,000 and five at 5,000. You choose the speed under Settings → Fanlight
   search, which also shows how far it is. Each site is visited again after about a
   month, or about three months at 500 a day.
 - **It stops growing** at 1 GB, when the drive has under 2 GB free, on battery, while
@@ -172,7 +172,7 @@ Settings → Security & privacy.
   Electron grants most permission requests unless a handler says otherwise, so
   without this a page could reach your camera silently.
 - **Navigation is scheme-limited** — a web page can only send itself to `http`,
-  `https` or `about`, and cannot start a Casement search. It cannot open
+  `https` or `about`, and cannot start a Fanlight search. It cannot open
   `file://` to read local disk, run `javascript:` against the current document,
   or hand off to an external protocol that launches another application. Typing such a URL yourself still
   works; the guard is on page-initiated navigation.
@@ -217,7 +217,7 @@ The guest opens the link in any browser — nothing to install. They see the liv
 panel and, unless you switch to view-only, can click, type, scroll and navigate
 **inside that panel only**: no access to your other panels, workspaces, files, or
 the app itself. The share follows the panel's active tab. **Boost** and **Block** in
-Casement search change a setting of the whole app, so both, and **Undo**, are off
+Fanlight change a setting of the whole app, so both, and **Undo**, are off
 in a panel while it is shared with control.
 
 How it works: frames stream out of that panel's own `WebContents` via the Chrome

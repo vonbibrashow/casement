@@ -63,7 +63,7 @@ function ModalInner(): JSX.Element {
                 <span className="h-2.5 w-2.5 rounded-[3px] bg-accent" />
                 <span className="h-2.5 w-2.5 rounded-[3px] bg-surface-border" />
                 <span className="h-2.5 w-2.5 rounded-[3px] bg-surface-border" />
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-surface-border" />
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-[#ffc86b]" />
               </div>
             </div>
             <div>

@@ -183,15 +183,15 @@ export interface AppSettings {
   newTabUrl: string
   /** Where a non-URL typed into the address bar gets searched. */
   searchEngine: SearchEngine
-  /** Ask Hacker News in Casement search. */
+  /** Ask Hacker News in Fanlight. */
   searchHackerNews: boolean
-  /** Ask Stack Exchange in Casement search. Off keeps its site list. */
+  /** Ask Stack Exchange in Fanlight. Off keeps its site list. */
   searchStackExchange: boolean
   /** Names as its API takes them, e.g. "cooking". */
   stackExchangeSites: string[]
-  /** Sites Casement search shows higher, even when on the AI blocklist. */
+  /** Sites Fanlight shows higher, even when on the AI blocklist. */
   boostedSites: string[]
-  /** Sites Casement search never shows. */
+  /** Sites Fanlight never shows. */
   blockedSites: string[]
   indexSpeed: IndexSpeed
   /** Keeps the search index from growing. It can still be searched. */

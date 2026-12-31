@@ -249,7 +249,7 @@ describe('startIndex', () => {
     expect(forked[0].process.sent.at(-1)).toEqual({ kind: 'configure', run: false, perDay: 500 })
   })
 
-  it('starts nothing for another search engine until Casement is chosen', async () => {
+  it('starts nothing for another search engine until Fanlight is chosen', async () => {
     fake.settings.searchEngine = 'google'
     await start()
     await pass(HOUR)
